@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { Customer, Lead } from "../models";
 import { HttpError, oid, type AuthUser } from "../api";
 import { canAccessLead } from "./leads";
+import { packageValue, type PriceInput } from "../pricing";
 
 export function itineraryToken() {
   return crypto.randomBytes(16).toString("base64url");
@@ -27,6 +28,6 @@ export async function resolveGuest(user: AuthUser, data: { customer?: string | n
   };
 }
 
-export function itineraryTotal(it: { adults?: number; children?: number; pricePerAdult?: number; pricePerChild?: number }) {
-  return Math.round(((it.adults ?? 0) * (it.pricePerAdult ?? 0) + (it.children ?? 0) * (it.pricePerChild ?? 0)) * 100) / 100;
+export function itineraryTotal(it: PriceInput) {
+  return packageValue(it);
 }

@@ -1,4 +1,6 @@
 import { DEFAULT_PARTNER_LOGOS, INVOICE_DEFAULTS } from "../invoice-defaults";
+import { DEFAULT_CHILD_RULES } from "../pricing";
+import { COMPANY_CONTACT } from "../company-defaults";
 import mongoose, { Schema, model, models, type InferSchemaType, type Model, Types } from "mongoose";
 import {
   ACTIVITY_TYPES,
@@ -268,7 +270,11 @@ const PackageSchema = new Schema(
     keywords: { type: [String], default: [] },
     duration: { type: String, default: "" },
     pricePerPerson: { type: Number, default: 0 },
+    priceDouble: { type: Number, default: 0 }, // per person, double sharing
+    priceTriple: { type: Number, default: 0 }, // per person, triple sharing
     inclusions: { type: String, default: "" },
+    exclusions: { type: String, default: "" },
+    showBestTime: { type: Boolean, default: false }, // print "best time to visit" on itineraries
     highlights: { type: String, default: "" },
     bestTime: { type: String, default: "" },
   },
@@ -283,9 +289,10 @@ const SettingsSchema = new Schema(
       name: { type: String, default: "Aalat Travels" },
       tagline: { type: String, default: "A Creative Mind" },
       phone: { type: String, default: "+91 7980330940 / +91 8918497160" },
-      email: { type: String, default: "" },
-      website: { type: String, default: "" },
-      address: { type: String, default: "126, Feeder Road, Belgharia, Kolkata - 700056" },
+      email: { type: String, default: COMPANY_CONTACT.email },
+      website: { type: String, default: COMPANY_CONTACT.website },
+      address: { type: String, default: COMPANY_CONTACT.address },
+      footerNote: { type: String, default: COMPANY_CONTACT.footerNote }, // e.g. "Government Registered • GST Registered • …"
       gstin: { type: String, default: "" },
       regNo: { type: String, default: "PM01592N2023000001" },
       msmeNo: { type: String, default: "UDYAM-WB-10-0091056" }, // MSME / Udyam registration
@@ -337,6 +344,10 @@ const SettingsSchema = new Schema(
       autoFollowUp: { type: Boolean, default: true },
       autoStatus: { type: Boolean, default: true },
     },
+    pricing: {
+      childRules: { type: [new Schema({ upToAge: { type: Number, required: true, min: 0 }, percent: { type: Number, required: true, min: 0, max: 100 } }, { _id: false })], default: () => DEFAULT_CHILD_RULES.map((r) => ({ ...r })) },
+    },
+    upgrades: { type: [String], default: [] }, // one-time data upgrades already applied
     payroll: {
       weeklyOff: { type: [Number], default: [0] }, // 0 = Sunday
       officeStart: { type: String, default: "10:00" },

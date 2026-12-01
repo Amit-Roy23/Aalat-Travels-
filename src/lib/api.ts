@@ -74,6 +74,20 @@ export async function body<T extends z.ZodTypeAny>(req: Request, schema: T): Pro
   return schema.parse(json);
 }
 
+/** For PATCH: validates with every field optional and keeps only the fields actually sent (schema defaults never overwrite stored values). */
+export async function patchBody<T extends z.ZodObject<z.ZodRawShape>>(req: Request, schema: T): Promise<Partial<z.infer<T>>> {
+  let json: unknown;
+  try {
+    json = await req.json();
+  } catch {
+    throw new HttpError(400, "Invalid JSON body.");
+  }
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw new HttpError(400, "Invalid JSON body.");
+  const parsed = schema.partial().parse(json) as Record<string, unknown>;
+  const sent = new Set(Object.keys(json));
+  return Object.fromEntries(Object.entries(parsed).filter(([k]) => sent.has(k))) as Partial<z.infer<T>>;
+}
+
 export function oid(id: string | undefined | null) {
   if (!id || !mongoose.isValidObjectId(id)) throw new HttpError(400, "Invalid id.");
   return new mongoose.Types.ObjectId(id);

@@ -4,13 +4,13 @@ import { InventoryItem, StockMovement, Tour } from "../models";
 import { HttpError } from "../api";
 import { round2 } from "../format";
 import { bookingTotals, type BookingLike } from "../bookings";
-import { EXPENSE_CATEGORIES } from "../constants";
+import { EXPENSE_CATEGORIES, expenseHead, INVENTORY_HEADS } from "../constants";
 
 export const SECTIONS = ["hotels", "cars", "staff", "expenses"] as const;
 export type Section = (typeof SECTIONS)[number];
 export const SECTION_LABEL: Record<Section, string> = { hotels: "Hotels", cars: "Cars / transport", staff: "Staff salary", expenses: "Other expenses" };
 
-type Line = { amount: number; payments?: { amount: number }[]; category?: string };
+type Line = { amount: number; payments?: { amount: number }[]; category?: string; stage?: string };
 export function paidOf(l: Line) {
   return round2((l.payments ?? []).reduce((s, p) => s + (p.amount || 0), 0));
 }
@@ -24,6 +24,8 @@ export function tourSummary(t: TourLike, invoices: { total: number; amountPaid: 
   const bucket = () => ({ amount: 0, paid: 0, due: 0, count: 0 });
   const sections = Object.fromEntries(SECTIONS.map((s) => [s, bucket()])) as Record<Section, ReturnType<typeof bucket>>;
   const categories = Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c.value, bucket()])) as Record<string, ReturnType<typeof bucket>>;
+  // the 9 heads × pre / post inventory
+  const heads = Object.fromEntries(INVENTORY_HEADS.map((h) => [h.key, { pre: bucket(), post: bucket() }])) as Record<string, { pre: ReturnType<typeof bucket>; post: ReturnType<typeof bucket> }>;
   for (const s of SECTIONS)
     for (const l of t[s] ?? []) {
       const paid = paidOf(l);
@@ -32,8 +34,15 @@ export function tourSummary(t: TourLike, invoices: { total: number; amountPaid: 
       b.paid += paid;
       b.due += Math.max(l.amount - paid, 0);
       b.count++;
+      const hk = s === "expenses" ? expenseHead(l.category) : s;
+      const hb = heads[hk][l.stage === "post" ? "post" : "pre"];
+      hb.amount += l.amount;
+      hb.paid += paid;
+      hb.due += Math.max(l.amount - paid, 0);
+      hb.count++;
       if (s === "expenses") {
-        const c = categories[l.category ?? "misc"] ?? (categories[l.category ?? "misc"] = bucket());
+        const ck = expenseHead(l.category);
+        const c = categories[ck] ?? (categories[ck] = bucket());
         c.amount += l.amount;
         c.paid += paid;
         c.due += Math.max(l.amount - paid, 0);
@@ -52,6 +61,15 @@ export function tourSummary(t: TourLike, invoices: { total: number; amountPaid: 
   return {
     sections: Object.fromEntries(SECTIONS.map((s) => [s, r(sections[s])])) as Record<Section, ReturnType<typeof r>>,
     categories: Object.fromEntries(Object.entries(categories).filter(([, b]) => b.count).map(([k, b]) => [k, r(b)])),
+    heads: Object.fromEntries(Object.entries(heads).map(([k, v]) => [k, { pre: r(v.pre), post: r(v.post), total: r({ amount: v.pre.amount + v.post.amount, paid: v.pre.paid + v.post.paid, due: v.pre.due + v.post.due, count: v.pre.count + v.post.count }) }])) as Record<string, { pre: ReturnType<typeof r>; post: ReturnType<typeof r>; total: ReturnType<typeof r> }>,
+    stages: (["pre", "post"] as const).reduce(
+      (acc, st) => {
+        const t2 = Object.values(heads).reduce((x, v) => ({ amount: x.amount + v[st].amount, paid: x.paid + v[st].paid, due: x.due + v[st].due, count: x.count + v[st].count }), bucket());
+        acc[st] = r(t2);
+        return acc;
+      },
+      {} as Record<"pre" | "post", ReturnType<typeof r>>,
+    ),
     cost: round2(cost),
     paid: round2(paid),
     due: round2(cost - paid),
@@ -68,7 +86,7 @@ export function tourSummary(t: TourLike, invoices: { total: number; amountPaid: 
 
 /* ───────── Inventory (moving average cost) ───────── */
 
-const ITEM_TO_EXPENSE: Record<string, string> = { grocery: "grocery", fresh: "fresh", meat_fish: "meat_fish", gas: "gas", misc: "misc" };
+const ITEM_TO_EXPENSE: Record<string, string> = { grocery: "grocery", fresh: "grocery", meat_fish: "grocery", gas: "gas", misc: "misc" };
 const q3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export async function stockIn(itemId: Types.ObjectId, d: { quantity: number; rate: number; paid: number; vendor?: Types.ObjectId; date: Date; note: string }, userId: Types.ObjectId) {
@@ -84,7 +102,7 @@ export async function stockIn(itemId: Types.ObjectId, d: { quantity: number; rat
 }
 
 /** Issues stock to a tour: stock falls at average cost and the tour gets a matching expense line. */
-export async function stockOut(itemId: Types.ObjectId, d: { quantity: number; tour: Types.ObjectId; date: Date; note: string }, userId: Types.ObjectId) {
+export async function stockOut(itemId: Types.ObjectId, d: { quantity: number; tour: Types.ObjectId; date: Date; note: string; stage?: "pre" | "post" }, userId: Types.ObjectId) {
   const tour = await Tour.findById(d.tour);
   if (!tour) throw new HttpError(400, "Tour not found.");
   const item = await InventoryItem.findOneAndUpdate({ _id: itemId, stock: { $gte: d.quantity - 1e-9 } }, { $inc: { stock: -d.quantity } }, { returnDocument: "after" });
@@ -96,6 +114,7 @@ export async function stockOut(itemId: Types.ObjectId, d: { quantity: number; to
   const amount = round2(d.quantity * item.avgCost);
   const mv = await StockMovement.create({ item: item._id, type: "out", quantity: d.quantity, rate: item.avgCost, amount, date: d.date, tour: tour._id, note: d.note, createdBy: userId, isDemo: item.isDemo });
   tour.expenses.push({
+    stage: d.stage ?? "pre",
     category: ITEM_TO_EXPENSE[item.category] ?? "misc",
     description: `${item.name} (from store)${d.note ? ` — ${d.note}` : ""}`,
     date: d.date,

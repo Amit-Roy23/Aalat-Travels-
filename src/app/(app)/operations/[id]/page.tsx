@@ -1,11 +1,11 @@
 "use client";
 import Link from "next/link";
-import { use, useState, type ReactNode } from "react";
+import { use, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, BedDouble, Car, CalendarRange, HandCoins, Link2, MapPin, Pencil, Plus, Printer, ReceiptText, Trash2, UsersRound, Wallet, X } from "lucide-react";
+import { ArrowLeft, BedDouble, Car, Flame, Luggage, ShoppingBasket, Ticket, TrainFront, Receipt, CalendarRange, HandCoins, Link2, MapPin, Pencil, Plus, Printer, ReceiptText, Trash2, UsersRound, Wallet, X } from "lucide-react";
 import { api, useApi } from "@/lib/client";
 import { cn, displayPhone, fmtDate, money } from "@/lib/format";
-import { EXPENSE_CATEGORIES, expenseCategoryLabel, TOUR_STATUSES } from "@/lib/constants";
+import { EXPENSE_CATEGORIES, expenseCategoryLabel, expenseHead, INVENTORY_HEADS, INVENTORY_STAGES, TOUR_STATUSES, type InventoryStage } from "@/lib/constants";
 import { Badge, Button, Card, ErrorState, InvoiceStatusBadge, Menu, MenuItem, PageLoader, useUi } from "@/components/ui";
 import { useMe } from "@/components/session";
 import { TourModal } from "../tour-modal";
@@ -15,7 +15,7 @@ import { CostSheetPrint } from "./cost-sheet-print";
 import { BookingsPanel, type Booking, type BookingTotals } from "./bookings";
 
 type Bucket = { amount: number; paid: number; due: number; count: number };
-export type Summary = { sections: Record<Section, Bucket>; categories: Record<string, Bucket>; cost: number; paid: number; due: number; revenue: number; collected: number; invoiceRevenue: number; bookingRevenue: number; guestDue: number; profit: number; margin: number | null };
+export type Summary = { sections: Record<Section, Bucket>; categories: Record<string, Bucket>; heads: Record<string, { pre: Bucket; post: Bucket; total: Bucket }>; stages: Record<InventoryStage, Bucket>; cost: number; paid: number; due: number; revenue: number; collected: number; invoiceRevenue: number; bookingRevenue: number; guestDue: number; profit: number; margin: number | null };
 type Inv = { _id: string; number: string; total: number; amountPaid: number; balance: number; status: string; tripTitle: string; customer?: { name: string; phone: string } | null };
 export type TourDoc = { _id: string; name: string; destination: string; startDate: string; endDate?: string | null; pax: number; status: string; notes: string; invoices: Inv[]; hotels: Line[]; cars: Line[]; staff: Line[]; expenses: Line[]; bookings: Booking[]; activities: { name: string; rate: number }[] };
 
@@ -29,7 +29,13 @@ export default function TourPage({ params }: { params: Promise<{ id: string }> }
   const { toast, confirm } = useUi();
   const { data, error, mutate } = useApi<{ tour: TourDoc; summary: Summary; bookingTotals: BookingTotals }>(me.user.role === "admin" ? `/api/tours/${id}` : null);
   const [edit, setEdit] = useState(false);
-  const [lineModal, setLineModal] = useState<{ section: Section; line?: Line } | null>(null);
+  const [lineModal, setLineModal] = useState<{ section: Section; line?: Line; category?: string; stage: InventoryStage } | null>(null);
+  const [stage, setStage] = useState<InventoryStage>("pre");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("tab") === "costs" || q.get("tab") === "bookings") setTab(q.get("tab") as "costs" | "bookings");
+    if (q.get("stage") === "post" || q.get("stage") === "pre") setStage(q.get("stage") as InventoryStage);
+  }, []);
   const [pay, setPay] = useState<{ section: Section; line: Line } | null>(null);
   const [linkInv, setLinkInv] = useState(false);
   const [tab, setTab] = useState<"bookings" | "costs" | null>(null);
@@ -76,7 +82,7 @@ export default function TourPage({ params }: { params: Promise<{ id: string }> }
         <HandCoins className="h-4 w-4" />
       </button>
       {!l.stockMovement && (
-        <button onClick={() => setLineModal({ section, line: l })} className="rounded-lg p-1.5 text-muted hover:bg-surface-2" aria-label="Edit" title="Edit">
+        <button onClick={() => setLineModal({ section, line: l, stage: (l.stage as InventoryStage) ?? "pre" })} className="rounded-lg p-1.5 text-muted hover:bg-surface-2" aria-label="Edit" title="Edit">
           <Pencil className="h-4 w-4" />
         </button>
       )}
@@ -87,14 +93,11 @@ export default function TourPage({ params }: { params: Promise<{ id: string }> }
   );
   const vendorName = (l: Line) => (l.vendor && typeof l.vendor === "object" ? l.vendor.name : "");
 
-  const breakdown = [
-    { label: "Hotels", b: s.sections.hotels },
-    { label: "Cars / transport", b: s.sections.cars },
-    { label: "Staff salary", b: s.sections.staff },
-    ...EXPENSE_CATEGORIES.filter((c) => s.categories[c.value]).map((c) => ({ label: c.label, b: s.categories[c.value] })),
-  ].filter((x) => x.b.count > 0);
-  const max = Math.max(1, ...breakdown.map((x) => x.b.amount));
-  const expenses = [...tour.expenses].sort((a, b) => EXPENSE_CATEGORIES.findIndex((c) => c.value === a.category) - EXPENSE_CATEGORIES.findIndex((c) => c.value === b.category));
+  const inStage = (l: Line) => (l.stage ?? "pre") === stage;
+  const bucketOf = (lines: Line[]): Bucket => ({ amount: lines.reduce((x, l) => x + l.amount, 0), paid: lines.reduce((x, l) => x + l.paid, 0), due: lines.reduce((x, l) => x + l.due, 0), count: lines.length });
+  const stageLines = { hotels: tour.hotels.filter(inStage), cars: tour.cars.filter(inStage), staff: tour.staff.filter(inStage) };
+  const headIcon: Record<string, ReactNode> = { grocery: <ShoppingBasket className="h-4 w-4" />, gas: <Flame className="h-4 w-4" />, train: <TrainFront className="h-4 w-4" />, coolie: <Luggage className="h-4 w-4" />, tte: <Ticket className="h-4 w-4" />, misc: <Receipt className="h-4 w-4" /> };
+  const stageLabel = INVENTORY_STAGES.find((x) => x.value === stage)!.label;
 
   return (
     <div className="animate-fade-up">
@@ -137,7 +140,7 @@ export default function TourPage({ params }: { params: Promise<{ id: string }> }
         </div>
 
         <div className="no-scrollbar mb-5 flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl bg-surface-2 p-1">
-          {([["bookings", `Guest bookings (${data.bookingTotals.bookings})`], ["costs", "Cost sheet & profit"]] as const).map(([v, l]) => (
+          {([["bookings", `Guest bookings (${data.bookingTotals.bookings})`], ["costs", "Inventory (pre / post) & profit"]] as const).map(([v, l]) => (
             <button key={v} onClick={() => setTab(v)} className={cn("shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold", view === v ? "bg-surface text-ink shadow-card" : "text-muted hover:text-ink")}>{l}</button>
           ))}
         </div>
@@ -147,33 +150,47 @@ export default function TourPage({ params }: { params: Promise<{ id: string }> }
         ) : (
         <div className="grid gap-5 xl:grid-cols-[1fr_340px]">
           <div className="space-y-5">
-            <SectionCard icon={<BedDouble className="h-4 w-4" />} title="Hotels" b={s.sections.hotels} onAdd={() => setLineModal({ section: "hotels" })} empty="No hotel booked yet.">
+            <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex rounded-xl bg-surface-2 p-1">
+                {INVENTORY_STAGES.map((x) => (
+                  <button key={x.value} onClick={() => setStage(x.value)} className={cn("flex-1 rounded-lg px-3 py-1.5 text-left text-[13px] font-semibold sm:flex-none", stage === x.value ? "bg-surface text-ink shadow-card" : "text-muted hover:text-ink")}>
+                    {x.label}
+                    <span className="block text-[11px] font-medium tabular-nums text-muted">{money(s.stages[x.value].amount)} · {s.stages[x.value].count} entries</span>
+                  </button>
+                ))}
+              </div>
+              <p className="px-2 text-xs text-muted">Keep separate records for every head — before the tour (pre) and after it (post).</p>
+            </div>
+
+            <SectionCard n={1} icon={<BedDouble className="h-4 w-4" />} title="Hotel payment records" b={bucketOf(stageLines.hotels)} onAdd={() => setLineModal({ section: "hotels", stage })} empty={`No hotel payments in ${stageLabel.toLowerCase()} yet.`}>
               <Rows
-                lines={tour.hotels}
+                lines={stageLines.hotels}
                 cols={[
                   { head: "Hotel", cell: (l) => <><p className="font-semibold">{l.hotelName}</p><p className="text-xs text-muted">{[l.city, vendorName(l)].filter(Boolean).join(" · ") || "—"}</p></> },
                   { head: "Check-in → out", cell: (l) => <><p>{short(l.checkIn)} → {short(l.checkOut)}</p><p className="text-xs text-muted">{nights(l.checkIn, l.checkOut) !== null ? `${nights(l.checkIn, l.checkOut)} night(s)` : ""}</p></> },
                   { head: "Rooms", cell: (l) => <><p>{l.rooms || "—"}{l.roomType ? ` · ${l.roomType}` : ""}</p><p className="text-xs text-muted">{l.mealPlan}</p></> },
                 ]}
                 actions={(l) => actions("hotels", l)}
+                total
               />
             </SectionCard>
 
-            <SectionCard icon={<Car className="h-4 w-4" />} title="Cars / transport" b={s.sections.cars} onAdd={() => setLineModal({ section: "cars" })} empty="No vehicle added yet.">
+            <SectionCard n={2} icon={<Car className="h-4 w-4" />} title="Vehicle payment records" b={bucketOf(stageLines.cars)} onAdd={() => setLineModal({ section: "cars", stage })} empty={`No car / vehicle payments in ${stageLabel.toLowerCase()} yet.`}>
               <Rows
-                lines={tour.cars}
+                lines={stageLines.cars}
                 cols={[
                   { head: "Vehicle", cell: (l) => <><p className="font-semibold">{l.carNumber || "No number yet"}</p><p className="text-xs text-muted">{[l.vehicleType, vendorName(l)].filter(Boolean).join(" · ") || "—"}</p></> },
                   { head: "Driver", cell: (l) => <><p>{l.driverName || "—"}</p>{l.driverPhone ? <a href={`tel:${l.driverPhone}`} className="text-xs font-medium text-brand hover:underline">{displayPhone(l.driverPhone)}</a> : <p className="text-xs text-muted">No number</p>}</> },
                   { head: "Dates", cell: (l) => <p>{short(l.fromDate)} → {short(l.toDate)}</p> },
                 ]}
                 actions={(l) => actions("cars", l)}
+                total
               />
             </SectionCard>
 
-            <SectionCard icon={<UsersRound className="h-4 w-4" />} title="Staff salary (name-wise)" b={s.sections.staff} onAdd={() => setLineModal({ section: "staff" })} empty="No staff added — add tour manager, cook, helpers…">
+            <SectionCard n={3} icon={<UsersRound className="h-4 w-4" />} title="Staff payment records" b={bucketOf(stageLines.staff)} onAdd={() => setLineModal({ section: "staff", stage })} empty="Managers, kitchen staff and other staff — name-wise.">
               <Rows
-                lines={tour.staff}
+                lines={stageLines.staff}
                 cols={[
                   { head: "Name", cell: (l) => <><p className="font-semibold">{l.name}</p><p className="text-xs text-muted">{l.role || (l.staff ? "Staff" : "Outside help")}</p></> },
                   { head: "Days", cell: (l) => <p>{l.days || "—"}</p> },
@@ -183,45 +200,63 @@ export default function TourPage({ params }: { params: Promise<{ id: string }> }
               />
             </SectionCard>
 
-            <SectionCard icon={<Wallet className="h-4 w-4" />} title="Other expenses" b={s.sections.expenses} onAdd={() => setLineModal({ section: "expenses" })} empty="Add train tickets, gas, grocery, fresh items, fish / chicken / mutton and more.">
-              <Rows
-                lines={expenses}
-                cols={[
-                  { head: "Head", cell: (l) => <><p className="font-semibold">{expenseCategoryLabel(l.category ?? "misc")}</p><p className="text-xs text-muted">{l.description || "—"}{vendorName(l) ? ` · ${vendorName(l)}` : ""}</p></> },
-                  { head: "Date / qty", cell: (l) => <><p>{short(l.date)}</p><p className="text-xs text-muted">{l.quantity ? `${l.quantity} ${l.unit ?? ""}` : ""}{l.stockMovement ? " · from store" : ""}</p></> },
-                ]}
-                actions={(l) => actions("expenses", l)}
-                total
-              />
-            </SectionCard>
+            {EXPENSE_CATEGORIES.map((c, i) => {
+              const lines = tour.expenses.filter((l) => inStage(l) && expenseHead(l.category) === c.value);
+              return (
+                <SectionCard key={c.value} n={4 + i} icon={headIcon[c.value]} title={c.label} b={bucketOf(lines)} onAdd={() => setLineModal({ section: "expenses", category: c.value, stage })} empty={`No ${c.label.toLowerCase()} in ${stageLabel.toLowerCase()} yet.`}>
+                  <Rows
+                    lines={lines}
+                    cols={[
+                      { head: "Details", cell: (l) => <><p className="font-semibold">{l.description || expenseCategoryLabel(l.category ?? "misc")}</p><p className="text-xs text-muted">{[l.category !== c.value ? expenseCategoryLabel(l.category ?? "misc") : "", vendorName(l)].filter(Boolean).join(" · ") || "—"}</p></> },
+                      { head: "Date / qty", cell: (l) => <><p>{short(l.date)}</p><p className="text-xs text-muted">{l.quantity ? `${l.quantity} ${l.unit ?? ""}` : ""}{l.stockMovement ? " · from store" : ""}</p></> },
+                    ]}
+                    actions={(l) => actions("expenses", l)}
+                    total
+                  />
+                </SectionCard>
+              );
+            })}
           </div>
 
           <div className="space-y-5">
-            <Card title="Where the money goes">
-              {breakdown.length === 0 ? (
-                <p className="text-sm text-muted">Nothing added yet.</p>
-              ) : (
-                <ul className="space-y-3">
-                  {breakdown.map((x) => (
-                    <li key={x.label}>
-                      <div className="flex items-baseline justify-between gap-2 text-sm">
-                        <span className="truncate font-medium">{x.label}</span>
-                        <span className="shrink-0 font-semibold tabular-nums">{money(x.b.amount)}</span>
-                      </div>
-                      <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-2">
-                        <div className="h-full rounded-full bg-brand" style={{ width: `${(x.b.amount / max) * 100}%` }} />
-                      </div>
-                      <p className="mt-0.5 text-[11px] text-muted">
-                        Paid {money(x.b.paid)} · <span className={x.b.due > 0 ? "font-semibold text-coral" : ""}>Due {money(x.b.due)}</span>
-                      </p>
-                    </li>
-                  ))}
-                  <li className="flex items-baseline justify-between border-t border-line pt-3 text-sm font-bold">
-                    <span>Total investment</span>
-                    <span className="tabular-nums">{money(s.cost)}</span>
-                  </li>
-                </ul>
-              )}
+            <Card title="Inventory by head" padded={false}>
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[300px] text-[12.5px] sm:text-[13px]">
+                <thead className="table-head">
+                  <tr>
+                    <th className="px-3 py-2">Head</th>
+                    <th className="px-2 py-2 text-right">Pre</th>
+                    <th className="px-2 py-2 text-right">Post</th>
+                    <th className="px-3 py-2 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {INVENTORY_HEADS.map((h, i) => {
+                    const x = s.heads[h.key];
+                    return (
+                      <tr key={h.key} className={x.total.count ? "" : "text-muted"}>
+                        <td className="px-3 py-1.5">
+                          <span className="mr-1.5 text-[11px] font-bold text-muted">{String(i + 1).padStart(2, "0")}</span>
+                          {h.label.replace(" payment records", "").replace(" expenditure", "").replace(" expenses", "")}
+                          {x.total.due > 0 && <span className="block pl-6 text-[11px] font-semibold text-coral">Due {money(x.total.due)}</span>}
+                        </td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{x.pre.count ? money(x.pre.amount) : "—"}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{x.post.count ? money(x.post.amount) : "—"}</td>
+                        <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{x.total.count ? money(x.total.amount) : "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-line bg-surface-2/60 font-bold">
+                    <td className="px-3 py-2">Total investment</td>
+                    <td className="px-2 py-2 text-right tabular-nums">{money(s.stages.pre.amount)}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">{money(s.stages.post.amount)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{money(s.cost)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+              </div>
             </Card>
 
             <Card title="Guest billing" action={<Button size="sm" variant="ghost" icon={<Plus className="h-4 w-4" />} onClick={() => setLinkInv(true)}>Link</Button>}>
@@ -298,12 +333,13 @@ function Kv({ k, v, bold, tone }: { k: string; v: ReactNode; bold?: boolean; ton
   );
 }
 
-function SectionCard({ icon, title, b, onAdd, empty, children }: { icon: ReactNode; title: string; b: Bucket; onAdd: () => void; empty: string; children: ReactNode }) {
+function SectionCard({ n, icon, title, b, onAdd, empty, children }: { n?: number; icon: ReactNode; title: string; b: Bucket; onAdd: () => void; empty: string; children: ReactNode }) {
   return (
     <section className="card overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
         <h2 className="flex items-center gap-2 font-bold">
           <span className="grid h-7 w-7 place-items-center rounded-lg bg-brand/10 text-brand">{icon}</span>
+          {n !== undefined && <span className="text-xs font-bold text-muted">{String(n).padStart(2, "0")}</span>}
           {title}
         </h2>
         <div className="flex items-center gap-3">
@@ -315,7 +351,7 @@ function SectionCard({ icon, title, b, onAdd, empty, children }: { icon: ReactNo
           <Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={onAdd}>Add</Button>
         </div>
       </div>
-      {b.count === 0 ? <p className="px-4 py-6 text-center text-sm text-muted">{empty}</p> : children}
+      {b.count === 0 ? <p className="px-4 py-3.5 text-sm text-muted">{empty}</p> : children}
     </section>
   );
 }

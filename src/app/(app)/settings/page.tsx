@@ -6,13 +6,15 @@ import { cn } from "@/lib/format";
 import { Badge, Button, Card, ErrorState, Field, PageHeader, PageLoader, Tabs, useUi } from "@/components/ui";
 import { useMe } from "@/components/session";
 import { usePayQr, type QrSettings } from "@/components/pay-qr";
+import { DEFAULT_CHILD_RULES, describeChildRules, type ChildRule } from "@/lib/pricing";
 
-type Pkg = { name: string; destination: string; keywords: string[]; duration: string; pricePerPerson: number; inclusions: string; highlights: string; bestTime: string };
+type Pkg = { name: string; destination: string; keywords: string[]; duration: string; pricePerPerson: number; priceDouble: number; priceTriple: number; inclusions: string; exclusions: string; highlights: string; bestTime: string; showBestTime: boolean };
 type S = {
   company: Record<string, string>;
   invoice: { paymentQr: string; showPaymentQr: boolean; autoUpiQr: boolean; showPartnerLogos: boolean; partnerTitle: string; partnerLogos: { name: string; src: string }[]; template: "classic" | "modern"; numberStyle: "plain" | "prefixed"; startNumber: number; taxType: "cgst_sgst" | "igst"; cancellationPolicy: string; childPolicy: string; paymentTerms: string; refundNote: string; footerNote: string; prefix: string; defaultTaxRate: number; dueDays: number; terms: string; bankDetails: string; upiId: string };
   ai: { enabled: boolean; model: string; assistantName: string; tone: string; about: string; services: string; policies: string; officeHours: string; autoCreateLead: boolean; autoFollowUp: boolean; autoStatus: boolean; packages: Pkg[]; faqs: { question: string; answer: string }[] };
   leads: { autoAssign: "none" | "round_robin"; captureApiKey?: string };
+  pricing: { childRules: ChildRule[] };
 };
 type Res = { settings: S; integrations: { ai: string; whatsapp: boolean; whatsappAppSecret: boolean; whatsappVerifyToken: boolean; metaLeads: boolean; webhooks: { whatsapp: string; leads: string; metaLeads: string } } };
 
@@ -39,7 +41,7 @@ export default function SettingsPage() {
     try {
       await api("/api/settings", {
         method: "PATCH",
-        body: { company: s.company, invoice: s.invoice, ai: { ...s.ai, packages: s.ai.packages.map((p) => ({ ...p, pricePerPerson: Number(p.pricePerPerson) || 0 })) }, leads: { autoAssign: s.leads.autoAssign } },
+        body: { company: s.company, invoice: s.invoice, ai: { ...s.ai, packages: s.ai.packages.map((p) => ({ ...p, pricePerPerson: Number(p.pricePerPerson) || 0, priceDouble: Number(p.priceDouble) || 0, priceTriple: Number(p.priceTriple) || 0, exclusions: p.exclusions ?? "", showBestTime: !!p.showBestTime })) }, leads: { autoAssign: s.leads.autoAssign }, pricing: { childRules: (s.pricing?.childRules ?? DEFAULT_CHILD_RULES).map((r) => ({ upToAge: Number(r.upToAge) || 0, percent: Number(r.percent) || 0 })) } },
       });
       toast("Settings saved");
       await mutate();
@@ -115,6 +117,9 @@ export default function SettingsPage() {
               ))}
               <Field label="Corporate office address" className="sm:col-span-2">
                 <textarea className="input" rows={2} value={s.company.address ?? ""} onChange={(e) => set("company", { address: e.target.value })} />
+              </Field>
+              <Field label="Footer line (itineraries)" className="sm:col-span-2" hint="Printed under the address and contacts at the bottom of every itinerary">
+                <input className="input" value={s.company.footerNote ?? ""} onChange={(e) => set("company", { footerNote: e.target.value })} placeholder="Government Registered • GST Registered • 8+ Years of Travel Experience" />
               </Field>
               <Field label="Logo (printed on invoices)" className="sm:col-span-2" hint="The official Aalat seal is used by default. Upload a PNG / JPG / WebP only to replace it (resized automatically).">
                 <div className="flex items-center gap-3">
@@ -381,7 +386,7 @@ export default function SettingsPage() {
                 </div>
               </div>
             </Card>
-            <Card title={`Tour packages (${s.ai.packages.length})`} action={!ro && <Button size="sm" variant="outline" icon={<Plus className="h-4 w-4" />} onClick={() => set("ai", { packages: [...s.ai.packages, { name: "", destination: "", keywords: [], duration: "", pricePerPerson: 0, inclusions: "", highlights: "", bestTime: "" }] })}>Add package</Button>}>
+            <Card title={`Tour packages (${s.ai.packages.length})`} action={!ro && <Button size="sm" variant="outline" icon={<Plus className="h-4 w-4" />} onClick={() => set("ai", { packages: [...s.ai.packages, { name: "", destination: "", keywords: [], duration: "", pricePerPerson: 0, priceDouble: 0, priceTriple: 0, inclusions: "", exclusions: "", highlights: "", bestTime: "", showBestTime: false }] })}>Add package</Button>}>
               <div className="space-y-3">
                 {s.ai.packages.map((p, i) => {
                   const up = (v: Partial<Pkg>) => set("ai", { packages: s.ai.packages.map((x, j) => (j === i ? { ...x, ...v } : x)) });
@@ -392,6 +397,8 @@ export default function SettingsPage() {
                           <span className="block truncate font-semibold">{p.name || "New package"}</span>
                           <span className="block text-xs text-muted">
                             {p.destination} · {p.duration} · ₹{Number(p.pricePerPerson || 0).toLocaleString("en-IN")} pp
+                            {!!p.priceDouble && ` · double ₹${Number(p.priceDouble).toLocaleString("en-IN")}`}
+                            {!!p.priceTriple && ` · triple ₹${Number(p.priceTriple).toLocaleString("en-IN")}`}
                           </span>
                         </span>
                         {!ro && (
@@ -404,10 +411,19 @@ export default function SettingsPage() {
                         <Field label="Package name"><input className="input" value={p.name} onChange={(e) => up({ name: e.target.value })} /></Field>
                         <Field label="Destination"><input className="input" value={p.destination} onChange={(e) => up({ destination: e.target.value })} /></Field>
                         <Field label="Duration"><input className="input" value={p.duration} onChange={(e) => up({ duration: e.target.value })} placeholder="4 Nights / 5 Days" /></Field>
-                        <Field label="Price per person (₹)"><input className="input" type="number" min={0} value={p.pricePerPerson} onChange={(e) => up({ pricePerPerson: Number(e.target.value) })} /></Field>
-                        <Field label="Inclusions" className="sm:col-span-2"><input className="input" value={p.inclusions} onChange={(e) => up({ inclusions: e.target.value })} /></Field>
+                        <Field label="Price per person (₹)" hint="Base price; child % is applied to this"><input className="input" type="number" min={0} value={p.pricePerPerson} onChange={(e) => up({ pricePerPerson: Number(e.target.value) })} /></Field>
+                        <div className="grid grid-cols-2 gap-3 sm:col-span-2">
+                          <Field label="Double sharing (₹ per person)"><input className="input" type="number" min={0} value={p.priceDouble ?? 0} onChange={(e) => up({ priceDouble: Number(e.target.value) })} /></Field>
+                          <Field label="Triple sharing (₹ per person)"><input className="input" type="number" min={0} value={p.priceTriple ?? 0} onChange={(e) => up({ priceTriple: Number(e.target.value) })} /></Field>
+                        </div>
+                        <Field label="Inclusions" hint="One per line, or separated by commas" className="sm:col-span-2"><textarea className="input" rows={3} value={p.inclusions} onChange={(e) => up({ inclusions: e.target.value })} /></Field>
+                        <Field label="Exclusions" hint="One per line, or separated by commas" className="sm:col-span-2"><textarea className="input" rows={3} value={p.exclusions ?? ""} onChange={(e) => up({ exclusions: e.target.value })} placeholder="e.g. Train / air fare, Lunch, Entry tickets" /></Field>
                         <Field label="Highlights"><input className="input" value={p.highlights} onChange={(e) => up({ highlights: e.target.value })} /></Field>
                         <Field label="Best time to visit"><input className="input" value={p.bestTime} onChange={(e) => up({ bestTime: e.target.value })} /></Field>
+                        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                          <input type="checkbox" className="h-4 w-4 accent-[rgb(var(--brand))]" checked={!!p.showBestTime} onChange={(e) => up({ showBestTime: e.target.checked })} />
+                          Show “best time to visit” on itineraries made from this package (can still be switched per itinerary)
+                        </label>
                         <Field label="Keywords (comma separated, any language)" hint="Helps the demo engine recognise the destination, e.g. goa, गोवा, গোয়া" className="sm:col-span-2">
                           <input className="input" value={p.keywords.join(", ")} onChange={(e) => up({ keywords: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} />
                         </Field>
@@ -417,6 +433,7 @@ export default function SettingsPage() {
                 })}
               </div>
             </Card>
+            <ChildRulesCard rules={s.pricing?.childRules ?? DEFAULT_CHILD_RULES} ro={ro} onChange={(childRules) => setS((p) => (p ? { ...p, pricing: { childRules } } : p))} />
             <Card title={`FAQs (${s.ai.faqs.length})`} action={!ro && <Button size="sm" variant="outline" icon={<Plus className="h-4 w-4" />} onClick={() => set("ai", { faqs: [...s.ai.faqs, { question: "", answer: "" }] })}>Add FAQ</Button>}>
               <div className="space-y-3">
                 {s.ai.faqs.map((f, i) => (
@@ -578,5 +595,38 @@ function QrPreview({ settings }: { settings: QrSettings }) {
       <img src={src} alt="Payment QR preview" className="h-36 w-36 rounded-xl bg-white object-contain p-1 ring-1 ring-line" />
       <p className="mt-1 text-[11px] text-muted">{auto ? "Auto UPI QR (sample ₹1,000)" : "Uploaded QR"}</p>
     </div>
+  );
+}
+
+function ChildRulesCard({ rules, ro, onChange }: { rules: ChildRule[]; ro: boolean; onChange: (r: ChildRule[]) => void }) {
+  const sorted = [...rules].map((r, i) => ({ ...r, i })).sort((a, b) => a.upToAge - b.upToAge);
+  const up = (i: number, v: Partial<ChildRule>) => onChange(rules.map((r, j) => (j === i ? { ...r, ...v } : r)));
+  let from = 0;
+  return (
+    <Card
+      title="Child price by age"
+      action={!ro && rules.length < 8 && <Button size="sm" variant="outline" icon={<Plus className="h-4 w-4" />} onClick={() => onChange([...rules, { upToAge: Math.min(17, (sorted.at(-1)?.upToAge ?? 0) + 1), percent: 100 }])}>Add age band</Button>}
+    >
+      <p className="mb-3 text-sm text-muted">When you type a child&apos;s age on an itinerary or invoice, the percentage of the per-person price is filled in from here. You can still change it for any child.</p>
+      <div className="space-y-2">
+        {sorted.map((r) => {
+          const label = `${from === 0 ? "0" : from} – ${r.upToAge} yrs`;
+          from = r.upToAge + 1;
+          return (
+            <div key={r.i} className="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2 sm:max-w-xl">
+              <p className="pb-2.5 text-sm font-semibold">{label}</p>
+              <Field label="Up to age"><input className="input" type="number" min={0} max={17} value={r.upToAge} onChange={(e) => up(r.i, { upToAge: Number(e.target.value) })} /></Field>
+              <Field label="% of price"><input className="input" type="number" min={0} max={100} value={r.percent} onChange={(e) => up(r.i, { percent: Number(e.target.value) })} /></Field>
+              {!ro && (
+                <button type="button" onClick={() => onChange(rules.filter((_, j) => j !== r.i))} className="mb-0.5 grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-coral-soft hover:text-coral" aria-label="Remove age band">
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-xs text-muted">{rules.length ? `${describeChildRules(rules)} · older children pay the full price` : "No bands — children pay the full per-person price."}</p>
+    </Card>
   );
 }

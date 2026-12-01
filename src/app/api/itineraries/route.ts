@@ -19,7 +19,7 @@ export const GET = route(async (req) => {
   if (sp.get("customer")) filter.customer = sp.get("customer");
   const { page, limit, skip } = paging(sp, 24, 100);
   const [items, total] = await Promise.all([
-    Itinerary.find(filter, { title: 1, guestName: 1, destination: 1, startDate: 1, adults: 1, children: 1, pricePerAdult: 1, pricePerChild: 1, status: 1, updatedAt: 1, days: { $slice: 0 }, invoice: 1 })
+    Itinerary.find(filter, { title: 1, guestName: 1, destination: 1, startDate: 1, adults: 1, children: 1, pricePerAdult: 1, pricePerChild: 1, priceDouble: 1, priceTriple: 1, adultsDouble: 1, adultsTriple: 1, childDetails: 1, status: 1, updatedAt: 1, days: { $slice: 0 }, invoice: 1 })
       .sort({ updatedAt: -1 })
       .skip(skip)
       .limit(limit)

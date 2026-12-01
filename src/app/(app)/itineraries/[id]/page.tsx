@@ -9,7 +9,9 @@ import { ITINERARY_STATUSES } from "@/lib/constants";
 import { Badge, Button, Card, ErrorState, Field, PageLoader, Tabs, useUi } from "@/components/ui";
 import { EntityPicker } from "@/components/forms";
 import { dayDate, durationLabel, ItineraryDocument, type ItineraryCompany } from "@/components/itinerary-doc";
-import { blankDay, type DayDraft } from "@/lib/itinerary-template";
+import { blankDay, defaultSharing, type DayDraft } from "@/lib/itinerary-template";
+import { childBaseRate, childPercentFor, describeChildRules, packageValue, DEFAULT_CHILD_RULES, type ChildRule } from "@/lib/pricing";
+import { money } from "@/lib/format";
 
 type Draft = {
   title: string;
@@ -25,18 +27,30 @@ type Draft = {
   exclusions: string;
   pricePerAdult: string;
   pricePerChild: string;
+  priceDouble: string;
+  priceTriple: string;
+  adultsDouble: string;
+  adultsTriple: string;
+  childDetails: { age: string; percent: string }[];
+  bestTime: string;
+  showBestTime: boolean;
   priceNote: string;
   notes: string;
   status: string;
 };
 type Res = {
-  itinerary: Omit<Draft, "startDate" | "adults" | "children" | "pricePerAdult" | "pricePerChild"> & {
+  itinerary: Omit<Draft, "startDate" | "adults" | "children" | "pricePerAdult" | "pricePerChild" | "priceDouble" | "priceTriple" | "adultsDouble" | "adultsTriple" | "childDetails"> & {
     _id: string;
     startDate?: string;
     adults: number;
     children: number;
     pricePerAdult: number;
     pricePerChild: number;
+    priceDouble?: number;
+    priceTriple?: number;
+    adultsDouble?: number;
+    adultsTriple?: number;
+    childDetails?: { age: number; percent: number }[];
     shareToken: string;
     customer?: { _id: string; name: string; phone?: string } | null;
     lead?: { _id: string; name: string; phone?: string } | null;
@@ -59,6 +73,16 @@ const toDraft = (it: Res["itinerary"]): Draft => ({
   exclusions: it.exclusions ?? "",
   pricePerAdult: String(it.pricePerAdult ?? 0),
   pricePerChild: String(it.pricePerChild ?? 0),
+  priceDouble: String(it.priceDouble ?? 0),
+  priceTriple: String(it.priceTriple ?? 0),
+  adultsDouble: String(it.adultsDouble ?? 0),
+  adultsTriple: String(it.adultsTriple ?? 0),
+  // older itineraries had one flat child price: turn it into one row per child (age to be filled in)
+  childDetails: it.childDetails?.length
+    ? it.childDetails.map((c) => ({ age: String(c.age), percent: String(c.percent) }))
+    : Array.from({ length: it.children ?? 0 }, () => ({ age: "", percent: it.pricePerAdult && it.pricePerChild ? String(Math.round((it.pricePerChild / it.pricePerAdult) * 100)) : "" })),
+  bestTime: it.bestTime ?? "",
+  showBestTime: !!it.showBestTime,
   priceNote: it.priceNote ?? "",
   notes: it.notes ?? "",
   status: it.status ?? "draft",
@@ -73,6 +97,8 @@ export default function ItineraryEditor({ params }: { params: Promise<{ id: stri
   const [guest, setGuest] = useState<{ kind: "lead" | "customer"; id: string; name: string } | null>(null);
   const [view, setView] = useState<"edit" | "preview">("edit");
   const [busy, setBusy] = useState(false);
+  const { data: st } = useApi<{ settings: { pricing?: { childRules?: ChildRule[] } } }>("/api/settings", { revalidateOnFocus: false });
+  const childRules = st?.settings.pricing?.childRules ?? DEFAULT_CHILD_RULES;
   useEffect(() => {
     if (!data) return;
     setD(toDraft(data.itinerary));
@@ -107,6 +133,8 @@ export default function ItineraryEditor({ params }: { params: Promise<{ id: stri
   const save = async (extra: Partial<Draft> = {}) => {
     const body = { ...d, ...extra };
     if (body.title.trim().length < 2) return toast("Give the itinerary a title", "error"), false;
+    if (body.childDetails.some((c) => c.age === "" || !(Number(c.age) >= 0 && Number(c.age) <= 17))) return toast("Enter each child's age (0–17) in the price section", "error"), false;
+    if ((Number(body.adultsDouble) || 0) + (Number(body.adultsTriple) || 0) > (Number(body.adults) || 0)) return toast("More adults on double / triple sharing than adults travelling", "error"), false;
     setBusy(true);
     try {
       await api(`/api/itineraries/${id}`, {
@@ -115,9 +143,14 @@ export default function ItineraryEditor({ params }: { params: Promise<{ id: stri
           ...body,
           startDate: body.startDate || null,
           adults: Number(body.adults) || 0,
-          children: Number(body.children) || 0,
           pricePerAdult: Number(body.pricePerAdult) || 0,
-          pricePerChild: Number(body.pricePerChild) || 0,
+          pricePerChild: body.childDetails.length ? 0 : Number(body.pricePerChild) || 0,
+          priceDouble: Number(body.priceDouble) || 0,
+          priceTriple: Number(body.priceTriple) || 0,
+          adultsDouble: Number(body.adultsDouble) || 0,
+          adultsTriple: Number(body.adultsTriple) || 0,
+          childDetails: body.childDetails.map((c) => ({ age: Number(c.age), percent: Number(c.percent) || 0 })),
+          children: body.childDetails.length,
           customer: guest?.kind === "customer" ? guest.id : null,
           lead: guest?.kind === "lead" ? guest.id : null,
         },
@@ -158,9 +191,35 @@ export default function ItineraryEditor({ params }: { params: Promise<{ id: stri
     router.push(`/invoices/new?itinerary=${id}`);
   };
 
+  const priceNums = {
+    adults: Number(d.adults) || 0,
+    children: d.childDetails.length,
+    pricePerAdult: Number(d.pricePerAdult) || 0,
+    pricePerChild: 0,
+    priceDouble: Number(d.priceDouble) || 0,
+    priceTriple: Number(d.priceTriple) || 0,
+    adultsDouble: Number(d.adultsDouble) || 0,
+    adultsTriple: Number(d.adultsTriple) || 0,
+    childDetails: d.childDetails.filter((c) => c.age !== "").map((c) => ({ age: Number(c.age), percent: Number(c.percent) || 0 })),
+  };
+  const setChildCount = (n: number) => {
+    const k = Math.max(0, Math.min(50, n));
+    set({ children: String(k), childDetails: k > d.childDetails.length ? [...d.childDetails, ...Array.from({ length: k - d.childDetails.length }, () => ({ age: "", percent: "" }))] : d.childDetails.slice(0, k) });
+  };
+  const setChild = (i: number, v: { age?: string; percent?: string }) =>
+    set({
+      childDetails: d.childDetails.map((c, j) => {
+        if (j !== i) return c;
+        const next = { ...c, ...v };
+        if (v.age !== undefined && v.age !== "" && v.percent === undefined) next.percent = String(childPercentFor(Number(v.age), childRules));
+        return next;
+      }),
+    });
+  const restAdults = Math.max(0, (Number(d.adults) || 0) - (Number(d.adultsDouble) || 0) - (Number(d.adultsTriple) || 0));
+
   const preview = (
     <ItineraryDocument
-      it={{ ...d, guestName: d.guestName || guest?.name, adults: Number(d.adults) || 0, children: Number(d.children) || 0, pricePerAdult: Number(d.pricePerAdult) || 0, pricePerChild: Number(d.pricePerChild) || 0, startDate: d.startDate || null }}
+      it={{ ...d, ...priceNums, guestName: d.guestName || guest?.name, startDate: d.startDate || null }}
       company={data.company}
     />
   );
@@ -238,8 +297,8 @@ export default function ItineraryEditor({ params }: { params: Promise<{ id: stri
                 <Field label="Adults">
                   <input className="input" type="number" min={0} value={d.adults} onChange={(e) => set({ adults: e.target.value })} />
                 </Field>
-                <Field label="Children">
-                  <input className="input" type="number" min={0} value={d.children} onChange={(e) => set({ children: e.target.value })} />
+                <Field label="Children" hint="Ages in the price section">
+                  <input className="input" type="number" min={0} max={50} value={d.childDetails.length} onChange={(e) => setChildCount(Number(e.target.value) || 0)} />
                 </Field>
               </div>
               <Field label="Starting point">
@@ -327,11 +386,76 @@ export default function ItineraryEditor({ params }: { params: Promise<{ id: stri
               <Field label="Exclusions" hint="One per line">
                 <textarea className="input" rows={5} value={d.exclusions} onChange={(e) => set({ exclusions: e.target.value })} />
               </Field>
-              <Field label="Price per adult (₹)">
-                <input className="input" type="number" min={0} value={d.pricePerAdult} onChange={(e) => set({ pricePerAdult: e.target.value })} />
-              </Field>
-              <Field label="Price per child (₹)">
-                <input className="input" type="number" min={0} value={d.pricePerChild} onChange={(e) => set({ pricePerChild: e.target.value })} />
+              <div className="space-y-3 rounded-2xl border border-line p-3 sm:col-span-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-muted">Price per person</p>
+                <div className="grid grid-cols-3 gap-2">
+                  <Field label="Per person (₹)">
+                    <input className="input" type="number" min={0} value={d.pricePerAdult} onChange={(e) => set({ pricePerAdult: e.target.value })} />
+                  </Field>
+                  <Field label="Double sharing (₹)">
+                    <input className="input" type="number" min={0} value={d.priceDouble} onChange={(e) => set({ priceDouble: e.target.value })} />
+                  </Field>
+                  <Field label="Triple sharing (₹)">
+                    <input className="input" type="number" min={0} value={d.priceTriple} onChange={(e) => set({ priceTriple: e.target.value })} />
+                  </Field>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                  <Field label="Adults on double sharing">
+                    <input className="input" type="number" min={0} max={Number(d.adults) || 0} value={d.adultsDouble} onChange={(e) => set({ adultsDouble: e.target.value })} />
+                  </Field>
+                  <Field label="Adults on triple sharing">
+                    <input className="input" type="number" min={0} max={Number(d.adults) || 0} value={d.adultsTriple} onChange={(e) => set({ adultsTriple: e.target.value })} />
+                  </Field>
+                  <div className="col-span-2 flex flex-col justify-end gap-1 pb-1 sm:col-span-1">
+                    <Button size="sm" variant="ghost" onClick={() => set(Object.fromEntries(Object.entries(defaultSharing(Number(d.adults) || 0, { priceDouble: Number(d.priceDouble), priceTriple: Number(d.priceTriple) })).map(([k, v]) => [k, String(v)])) as Partial<Draft>)}>
+                      Auto split
+                    </Button>
+                  </div>
+                </div>
+                <p className={cn("text-xs", restAdults < 0 ? "text-coral" : "text-muted")}>
+                  {Number(d.adults) || 0} adult(s): {Number(d.adultsDouble) || 0} on double sharing, {Number(d.adultsTriple) || 0} on triple sharing, {restAdults} at the per-person price.
+                </p>
+              </div>
+              <div className="space-y-2 rounded-2xl border border-line p-3 sm:col-span-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-muted">Children · % of per-person price by age</p>
+                  <Button size="sm" variant="ghost" icon={<Plus className="h-4 w-4" />} onClick={() => setChildCount(d.childDetails.length + 1)}>
+                    Add child
+                  </Button>
+                </div>
+                {d.childDetails.length === 0 && <p className="text-sm text-muted">No children on this trip.</p>}
+                {d.childDetails.map((c, i) => {
+                  const amount = Math.round(childBaseRate(priceNums) * (Number(c.percent) || 0)) / 100;
+                  return (
+                    <div key={i} className="grid grid-cols-[auto_1fr_1fr_auto_auto] items-end gap-2">
+                      <p className="pb-2.5 text-sm font-semibold">Child {i + 1}</p>
+                      <Field label="Age (years)" error={c.age === "" ? "Required" : undefined}>
+                        <input className="input" type="number" min={0} max={17} value={c.age} onChange={(e) => setChild(i, { age: e.target.value })} />
+                      </Field>
+                      <Field label="% of price">
+                        <input className="input" type="number" min={0} max={100} value={c.percent} onChange={(e) => setChild(i, { percent: e.target.value })} />
+                      </Field>
+                      <p className="min-w-[4.5rem] pb-2.5 text-right text-sm font-semibold tabular-nums">{c.age === "" ? "—" : money(amount)}</p>
+                      <button type="button" onClick={() => set({ childDetails: d.childDetails.filter((_, j) => j !== i), children: String(d.childDetails.length - 1) })} className="mb-1 grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-coral-soft hover:text-coral" aria-label={`Remove child ${i + 1}`}>
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+                <p className="text-xs text-muted">From Settings: {describeChildRules(childRules)}. Change the % for any child if needed.</p>
+              </div>
+              <div className="flex items-center justify-between rounded-2xl bg-brand/10 px-4 py-3 sm:col-span-2">
+                <span className="text-xs font-extrabold uppercase tracking-[0.16em] text-brand">Package value</span>
+                <span className="font-display text-xl font-extrabold tabular-nums text-brand">{money(packageValue(priceNums))}</span>
+              </div>
+              <Field label="Best time to visit" className="sm:col-span-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <input className="input" value={d.bestTime} onChange={(e) => set({ bestTime: e.target.value })} placeholder="e.g. October to March" />
+                  <label className="flex shrink-0 items-center gap-2 text-sm">
+                    <input type="checkbox" className="h-4 w-4 accent-[rgb(var(--brand))]" checked={d.showBestTime} onChange={(e) => set({ showBestTime: e.target.checked })} />
+                    Show on itinerary
+                  </label>
+                </div>
               </Field>
               <Field label="Price note" className="sm:col-span-2">
                 <input className="input" value={d.priceNote} onChange={(e) => set({ priceNote: e.target.value })} placeholder="e.g. Per person on twin sharing" />

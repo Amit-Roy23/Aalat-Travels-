@@ -4,7 +4,10 @@ export type KbPackage = {
   keywords?: string[];
   duration?: string;
   pricePerPerson: number;
+  priceDouble?: number;
+  priceTriple?: number;
   inclusions?: string;
+  exclusions?: string;
   highlights?: string;
   bestTime?: string;
 };
