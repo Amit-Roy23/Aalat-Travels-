@@ -3,11 +3,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Plus, Trash2, Save, Send, UserPlus } from "lucide-react";
 import { api, useApi } from "@/lib/client";
-import { money, round2, toDateInput } from "@/lib/format";
+import { cn, money, round2, toDateInput } from "@/lib/format";
 import { Button, Card, Field, useUi } from "./ui";
 import { CustomerFormModal, EntityPicker } from "./forms";
 import { FOOD_PLANS, PROPERTY_TYPES, VEHICLE_TYPES } from "@/lib/invoice-defaults";
-import { defaultSchedule, installmentAmounts, percentTotal } from "@/lib/installments";
+import { defaultSchedule } from "@/lib/installments";
+import { childPercentFor, describeChildRules, priceLines, DEFAULT_CHILD_RULES, type ChildRule } from "@/lib/pricing";
 
 type Item = { description: string; quantity: string; rate: string };
 export type InvoiceInit = {
@@ -35,7 +36,21 @@ const blankTour = { name: "", duration: "", adults: "", children: "", rooms: "",
 type Tour = typeof blankTour;
 type CustLeads = { leads: { _id: string; destination: string; travelDate: string; status: string; travellers: { adults: number; children: number } }[] };
 
-type SettingsRes = { settings: { invoice: { defaultTaxRate: number; dueDays: number; terms: string; taxType: string }; ai: { packages: { name: string; duration: string; pricePerPerson: number }[] } } };
+type SettingsRes = { settings: { invoice: { defaultTaxRate: number; dueDays: number; terms: string; taxType: string }; ai: { packages: { name: string; duration: string; pricePerPerson: number; priceDouble?: number; priceTriple?: number }[] }; pricing?: { childRules?: ChildRule[] } } };
+
+type SchedRow = { label: string; percent: string; amount: string; by: "percent" | "amount"; dueDate: string };
+const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
+/** Works out both the amount and the percentage of every part payment, whichever one was typed. */
+function scheduleFigures(rows: SchedRow[], total: number) {
+  return rows.map((r) => {
+    if (r.by === "amount") {
+      const amt = round2(Number(r.amount) || 0);
+      return { amt, pct: total > 0 ? (amt / total) * 100 : 0 };
+    }
+    const pct = Number(r.percent) || 0;
+    return { amt: round2((total * pct) / 100), pct };
+  });
+}
 
 export type ItinerarySource = {
   _id: string;
@@ -49,6 +64,11 @@ export type ItinerarySource = {
   days: { stay?: string; meals?: { breakfast?: boolean; lunch?: boolean; dinner?: boolean } }[];
   pricePerAdult: number;
   pricePerChild: number;
+  priceDouble?: number;
+  priceTriple?: number;
+  adultsDouble?: number;
+  adultsTriple?: number;
+  childDetails?: { age: number; percent: number }[];
   customer?: { _id: string; name: string; phone?: string } | null;
   lead?: { _id: string; name: string; phone?: string } | null;
 };
@@ -68,7 +88,7 @@ function fromItineraryInit(it: ItinerarySource): InvoiceInit {
       name: it.title,
       duration: n > 1 ? `${n - 1} Nights / ${n} Days` : n === 1 ? "1 Day" : "",
       adults: it.adults,
-      children: it.children,
+      children: it.childDetails?.length || it.children,
       rooms: it.adults ? Math.max(1, Math.ceil(it.adults / 2)) : 0,
       startDate: it.startDate,
       endDate: start && n > 0 ? new Date(start.getTime() + (n - 1) * 86400000).toISOString() : undefined,
@@ -76,10 +96,10 @@ function fromItineraryInit(it: ItinerarySource): InvoiceInit {
       endPoint: it.endPoint,
       foodPlan: plan,
     },
-    items: [
-      ...(it.adults && it.pricePerAdult ? [{ description: `${it.title} — per adult`, quantity: it.adults, rate: it.pricePerAdult }] : []),
-      ...(it.children && it.pricePerChild ? [{ description: `${it.title} — per child`, quantity: it.children, rate: it.pricePerChild }] : []),
-    ],
+    // same lines as the itinerary's package value: adults by sharing type, each child by age
+    items: priceLines(it)
+      .filter((l) => l.rate > 0 || l.key.startsWith("child"))
+      .map((l) => ({ description: `${it.title} — ${l.label}${l.note ? ` (${l.note})` : ""}`, quantity: l.qty, rate: l.rate })),
   };
 }
 
@@ -105,6 +125,8 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
     terms: init?.terms ?? "",
   });
   const [items, setItems] = useState<Item[]>(init?.items?.map((i) => ({ description: i.description, quantity: String(i.quantity), rate: String(i.rate) })) ?? [{ description: "", quantity: "1", rate: "" }]);
+  const [childTool, setChildTool] = useState({ base: "", age: "", percent: "" });
+  const childRules = st?.settings.pricing?.childRules ?? DEFAULT_CHILD_RULES;
   const it = init?.tour;
   const [tour, setTour] = useState<Tour>(
     it
@@ -126,9 +148,8 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
       : blankTour,
   );
   const [taxType, setTaxType] = useState(init?.taxType ?? "");
-  const [schedule, setSchedule] = useState<{ label: string; percent: string; dueDate: string }[]>(
-    (init?.installments ?? []).map((i) => ({ label: i.label, percent: String(i.percent), dueDate: toDateInput(i.dueDate) })),
-  );
+  // Each part payment is entered either as an amount (₹, percentage worked out) or as a percentage (amount worked out).
+  const [schedule, setSchedule] = useState<SchedRow[]>((init?.installments ?? []).map((i) => ({ label: i.label, percent: String(round4(i.percent)), amount: "", by: "percent", dueDate: toDateInput(i.dueDate) })));
   const [leadId, setLeadId] = useState<string>(typeof init?.lead === "string" ? init.lead : (init?.lead?._id ?? ""));
   const { data: custData } = useApi<CustLeads>(!editing && customer?.kind === "customer" ? `/api/customers/${customer.id}` : null);
   const [newCust, setNewCust] = useState<string | null>(null);
@@ -175,9 +196,11 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
     }));
     if (pkg && !items.some((x) => x.description || x.rate)) {
       setItems([
-        { description: `${pkg.name} (${pkg.duration}) — adults, twin sharing`, quantity: String(l.travellers?.adults || 2), rate: String(pkg.pricePerPerson) },
-        ...(l.travellers?.children ? [{ description: `${pkg.name} — child`, quantity: String(l.travellers.children), rate: String(Math.round(pkg.pricePerPerson * 0.7)) }] : []),
+        pkg.priceDouble
+          ? { description: `${pkg.name} (${pkg.duration}) — per person, double sharing`, quantity: String(l.travellers?.adults || 2), rate: String(pkg.priceDouble) }
+          : { description: `${pkg.name} (${pkg.duration}) — per person`, quantity: String(l.travellers?.adults || 2), rate: String(pkg.pricePerPerson) },
       ]);
+      if (l.travellers?.children) setChildTool((c) => ({ ...c, base: String(pkg.pricePerPerson || pkg.priceDouble || "") }));
     }
   };
 
@@ -204,7 +227,12 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
   const addPackage = (name: string) => {
     const p = st?.settings.ai.packages.find((x) => x.name === name);
     if (!p) return;
-    setItems((arr) => [...arr.filter((x) => x.description || x.rate), { description: `${p.name} (${p.duration}) — per person, twin sharing`, quantity: "2", rate: String(p.pricePerPerson) }]);
+    setItems((arr) => [
+      ...arr.filter((x) => x.description || x.rate),
+      p.priceDouble ? { description: `${p.name} (${p.duration}) — per person, double sharing`, quantity: "2", rate: String(p.priceDouble) } : { description: `${p.name} (${p.duration}) — per person`, quantity: "2", rate: String(p.pricePerPerson) },
+      ...(p.priceTriple ? [{ description: `${p.name} (${p.duration}) — per person, triple sharing`, quantity: "0", rate: String(p.priceTriple) }] : []),
+    ]);
+    setChildTool((c) => ({ ...c, base: String(p.pricePerPerson || p.priceDouble || "") }));
     if (!f.tripTitle) setF((x) => ({ ...x, tripTitle: p.name }));
     setTour((t) => ({ ...t, name: t.name || p.name, duration: t.duration || p.duration }));
   };
@@ -224,8 +252,12 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
     if (tour.startDate && tour.endDate && tour.endDate < tour.startDate) return fail("Tour ending date cannot be before the starting date.", "tour");
     if (schedule.length) {
       if (schedule.some((r) => !r.label.trim())) return fail("Give every part payment a name (e.g. Advance).", "schedule");
-      if (schedule.some((r) => !(Number(r.percent) > 0))) return fail("Every part payment needs a percentage.", "schedule");
-      if (Math.abs(percentTotal(schedule.map((r) => ({ percent: Number(r.percent) }))) - 100) > 0.01) return fail(`Part payments add up to ${percentTotal(schedule.map((r) => ({ percent: Number(r.percent) })))}% — they must total 100%.`, "schedule");
+      const fig = scheduleFigures(schedule, totals.total);
+      if (fig.some((x) => !(x.amt > 0))) return fail("Every part payment needs an amount or a percentage.", "schedule");
+      const amtSum = round2(fig.reduce((t, x) => t + x.amt, 0));
+      const pctSum = fig.reduce((t, x) => t + x.pct, 0);
+      if (schedule.some((r) => r.by === "amount") ? Math.abs(amtSum - totals.total) > 0.01 : Math.abs(pctSum - 100) > 0.01)
+        return fail(`Part payments add up to ${money(amtSum)} (${round2(pctSum)}%) — they must equal the grand total ${money(totals.total)}.`, "schedule");
       if (schedule.some((r) => !r.dueDate)) return fail("Choose a due date for every part payment.", "schedule");
       if (schedule.some((r) => r.dueDate < f.issueDate)) return fail("Part payment dates cannot be before the issue date.", "schedule");
     }
@@ -250,7 +282,10 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
         taxRate: Number(f.taxRate) || 0,
         notes: f.notes,
         remarks: f.remarks.trim(),
-        installments: schedule.map((r) => ({ label: r.label.trim(), percent: Number(r.percent), dueDate: r.dueDate })),
+        installments: (() => {
+          const fig = scheduleFigures(schedule, totals.total);
+          return schedule.map((r, i) => ({ label: r.label.trim(), percent: r.by === "amount" ? Math.round(fig[i].pct * 1e6) / 1e6 : Number(r.percent), dueDate: r.dueDate }));
+        })(),
         terms: f.terms,
       };
       let id = init?._id;
@@ -411,6 +446,40 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
           <Button variant="ghost" size="sm" className="mt-3" icon={<Plus className="h-4 w-4" />} onClick={() => setItems((a) => [...a, { description: "", quantity: "1", rate: "" }])}>
             Add line
           </Button>
+          {(() => {
+            const base = Number(childTool.base) || 0;
+            const pct = childTool.percent === "" ? null : Number(childTool.percent);
+            const rate = pct === null ? 0 : round2((base * pct) / 100);
+            const ready = childTool.age !== "" && Number(childTool.age) >= 0 && Number(childTool.age) <= 17 && pct !== null && base > 0;
+            const add = () => {
+              if (!ready) return;
+              const age = Number(childTool.age);
+              setItems((a) => [...a.filter((x) => x.description || x.rate), { description: `Child (${age} yr${age === 1 ? "" : "s"}) — ${pct === 0 ? "complimentary" : `${pct}% of ${money(base)} per person`}`, quantity: "1", rate: String(rate) }]);
+              setTour((t) => ({ ...t, children: String((Number(t.children) || 0) + 1) }));
+              setChildTool((c) => ({ ...c, age: "", percent: "" }));
+            };
+            return (
+              <div className="mt-4 rounded-xl border border-dashed border-line p-3">
+                <p className="text-xs font-bold uppercase tracking-wider text-muted">Child price by age</p>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-[1fr_90px_90px_auto_auto] sm:items-end">
+                  <Field label="Per-person price (₹)">
+                    <input className="input" type="number" min={0} value={childTool.base} onChange={(e) => setChildTool({ ...childTool, base: e.target.value })} placeholder="e.g. 16999" />
+                  </Field>
+                  <Field label="Child age">
+                    <input className="input" type="number" min={0} max={17} value={childTool.age} onChange={(e) => setChildTool({ ...childTool, age: e.target.value, percent: e.target.value === "" ? "" : String(childPercentFor(Number(e.target.value), childRules)) })} />
+                  </Field>
+                  <Field label="% of price">
+                    <input className="input" type="number" min={0} max={100} value={childTool.percent} onChange={(e) => setChildTool({ ...childTool, percent: e.target.value })} />
+                  </Field>
+                  <p className="self-center pt-5 text-sm font-semibold tabular-nums sm:pt-6">{ready ? money(rate) : "—"}</p>
+                  <Button type="button" size="sm" variant="outline" className="sm:mb-1" disabled={!ready} icon={<Plus className="h-4 w-4" />} onClick={add}>
+                    Add child
+                  </Button>
+                </div>
+                <p className="mt-1.5 text-xs text-muted">{describeChildRules(childRules)} (Settings → Child price by age). Adds one line per child and counts them under Tour details.</p>
+              </div>
+            );
+          })()}
         </Card>
         <span id="inv-schedule" className="block scroll-mt-24" />
         <Card
@@ -428,28 +497,58 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm text-muted">Split the bill into part payments with due dates — each one is tracked as paid, partly paid or overdue.</p>
               <div className="flex shrink-0 gap-2">
-                <Button type="button" variant="outline" size="sm" onClick={() => setSchedule(defaultSchedule(f.issueDate, tour.startDate).map((r) => ({ ...r, percent: String(r.percent) })))}>
+                <Button type="button" variant="outline" size="sm" onClick={() => setSchedule(defaultSchedule(f.issueDate, tour.startDate).map((r) => ({ ...r, percent: String(r.percent), amount: "", by: "percent" as const })))}>
                   30% / 50% / 20%
                 </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => setSchedule([{ label: "Advance", percent: "50", dueDate: f.issueDate }, { label: "Balance", percent: "50", dueDate: f.dueDate || f.issueDate }])}>
+                <Button type="button" variant="outline" size="sm" onClick={() => setSchedule([{ label: "Advance", percent: "", amount: "", by: "amount", dueDate: f.issueDate }, { label: "Balance", percent: "", amount: "", by: "amount", dueDate: f.dueDate || f.issueDate }])}>
                   Custom split
                 </Button>
               </div>
             </div>
           ) : (
             <>
+              <div className="hidden grid-cols-[1fr_130px_96px_150px_36px] gap-2 px-1 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted sm:grid">
+                <span>Part payment</span>
+                <span>Amount (₹)</span>
+                <span>%</span>
+                <span>Due by</span>
+                <span />
+              </div>
               <div className="space-y-2">
                 {(() => {
-                  const amounts = installmentAmounts(totals.total, schedule.map((r) => ({ percent: Number(r.percent) || 0 })));
+                  const fig = scheduleFigures(schedule, totals.total);
+                  const upd = (i: number, v: Partial<SchedRow>) => setSchedule((a) => a.map((x, j) => (j === i ? { ...x, ...v } : x)));
                   return schedule.map((r, i) => (
-                    <div key={i} className="grid grid-cols-[1fr_88px] gap-2 rounded-xl border border-line p-2.5 sm:grid-cols-[1fr_88px_150px_110px_36px] sm:items-center sm:border-0 sm:p-0">
-                      <input className="input" value={r.label} aria-label="Part payment name" placeholder="e.g. Advance" onChange={(e) => setSchedule((a) => a.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+                    <div key={i} className="grid grid-cols-2 gap-2 rounded-xl border border-line p-2.5 sm:grid-cols-[1fr_130px_96px_150px_36px] sm:items-center sm:border-0 sm:p-0">
+                      <input className="input col-span-2 sm:col-span-1" value={r.label} aria-label="Part payment name" placeholder="e.g. Advance" onChange={(e) => upd(i, { label: e.target.value })} />
                       <div className="relative">
-                        <input className="input pr-7 text-right" type="number" min={0} max={100} step="0.01" value={r.percent} aria-label="Percent" onChange={(e) => setSchedule((a) => a.map((x, j) => (j === i ? { ...x, percent: e.target.value } : x)))} />
+                        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">₹</span>
+                        <input
+                          className={cn("input pl-7 text-right", r.by === "amount" && "font-semibold")}
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={r.by === "amount" ? r.amount : fig[i].amt ? String(fig[i].amt) : ""}
+                          aria-label="Amount"
+                          placeholder="Amount"
+                          onChange={(e) => upd(i, { by: "amount", amount: e.target.value })}
+                        />
+                      </div>
+                      <div className="relative">
+                        <input
+                          className={cn("input pr-7 text-right", r.by === "percent" && "font-semibold")}
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="any"
+                          value={r.by === "percent" ? r.percent : fig[i].pct ? String(round2(fig[i].pct)) : ""}
+                          aria-label="Percent"
+                          placeholder="%"
+                          onChange={(e) => upd(i, { by: "percent", percent: e.target.value })}
+                        />
                         <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted">%</span>
                       </div>
-                      <input className="input" type="date" min={f.issueDate} value={r.dueDate} aria-label="Due date" onChange={(e) => setSchedule((a) => a.map((x, j) => (j === i ? { ...x, dueDate: e.target.value } : x)))} />
-                      <p className="self-center text-sm font-semibold tabular-nums sm:text-right">{money(Number(r.percent) > 0 ? amounts[i] : 0)}</p>
+                      <input className="input" type="date" min={f.issueDate} value={r.dueDate} aria-label="Due date" onChange={(e) => upd(i, { dueDate: e.target.value })} />
                       <button type="button" onClick={() => setSchedule((a) => a.filter((_, j) => j !== i))} className="justify-self-end rounded-lg p-2 text-muted hover:bg-coral-soft hover:text-coral" aria-label="Remove part payment">
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -458,15 +557,34 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
                 })()}
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <Button type="button" variant="ghost" size="sm" icon={<Plus className="h-4 w-4" />} disabled={schedule.length >= 8} onClick={() => setSchedule((a) => [...a, { label: `Part payment ${a.length + 1}`, percent: String(Math.max(0, Math.round((100 - percentTotal(a.map((x) => ({ percent: Number(x.percent) || 0 })))) * 100) / 100)), dueDate: f.dueDate || f.issueDate }])}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  icon={<Plus className="h-4 w-4" />}
+                  disabled={schedule.length >= 8}
+                  onClick={() => {
+                    const used = scheduleFigures(schedule, totals.total).reduce((t, x) => t + x.amt, 0);
+                    setSchedule((a) => [...a, { label: `Part payment ${a.length + 1}`, percent: "", amount: String(Math.max(0, round2(totals.total - used)) || ""), by: "amount", dueDate: f.dueDate || f.issueDate }]);
+                  }}
+                >
                   Add part payment
                 </Button>
                 {(() => {
-                  const pt = percentTotal(schedule.map((r) => ({ percent: Number(r.percent) || 0 })));
-                  return <span className={`text-sm font-semibold ${Math.abs(pt - 100) < 0.01 ? "text-leaf" : "text-coral"}`}>Total {pt}% {Math.abs(pt - 100) < 0.01 ? "✓" : "· must be 100%"}</span>;
+                  const fig = scheduleFigures(schedule, totals.total);
+                  const amt = round2(fig.reduce((t, x) => t + x.amt, 0));
+                  const pct = round2(fig.reduce((t, x) => t + x.pct, 0));
+                  const left = round2(totals.total - amt);
+                  const ok = Math.abs(left) <= 0.01 || (!schedule.some((r) => r.by === "amount") && Math.abs(pct - 100) < 0.01);
+                  return (
+                    <span className={`text-sm font-semibold ${ok ? "text-leaf" : "text-coral"}`}>
+                      {money(amt)} of {money(totals.total)} · {pct}% {ok ? "✓" : left > 0 ? `· ${money(left)} still to schedule` : `· ${money(-left)} too much`}
+                    </span>
+                  );
                 })()}
               </div>
-              <p className="mt-2 text-xs text-muted">Amounts follow the grand total automatically. The invoice due date becomes the last part payment&apos;s date.</p>
+              <p className="mt-2 text-xs text-muted">Type either the amount or the percentage — the other one is worked out. Rows entered as a percentage follow the grand total if it changes; rows entered as an amount stay fixed. The invoice due date becomes the last part payment&apos;s date.</p>
+
             </>
           )}
         </Card>

@@ -78,7 +78,7 @@ const Parsed = z.object({
 function systemPrompt(ctx: AiContext) {
   const kb = ctx.kb;
   const packages = (kb.packages ?? [])
-    .map((p) => `- ${p.name} (${p.destination}) · ${p.duration} · ₹${p.pricePerPerson.toLocaleString("en-IN")} per person\n  Includes: ${p.inclusions}\n  Highlights: ${p.highlights}\n  Best time: ${p.bestTime}`)
+    .map((p) => `- ${p.name} (${p.destination}) · ${p.duration} · ₹${p.pricePerPerson.toLocaleString("en-IN")} per person${p.priceDouble ? ` · ₹${p.priceDouble.toLocaleString("en-IN")} pp on double sharing` : ""}${p.priceTriple ? ` · ₹${p.priceTriple.toLocaleString("en-IN")} pp on triple sharing` : ""}\n  Includes: ${p.inclusions}${p.exclusions ? `\n  Excludes: ${p.exclusions}` : ""}\n  Highlights: ${p.highlights}\n  Best time: ${p.bestTime}`)
     .join("\n");
   const faqs = (kb.faqs ?? []).map((f) => `Q: ${f.question}\nA: ${f.answer}`).join("\n\n");
   return `You are ${kb.assistantName || "Aria"}, the WhatsApp travel assistant of ${ctx.companyName}, a tour & travel company in India. You chat with customers on WhatsApp 24/7.

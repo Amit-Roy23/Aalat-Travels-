@@ -9,7 +9,8 @@ import { ITINERARY_STATUSES } from "@/lib/constants";
 import { Badge, Button, EmptyState, ErrorState, Field, Modal, PageHeader, Pagination, Skeleton, Tabs, useUi } from "@/components/ui";
 import { EntityPicker } from "@/components/forms";
 import { durationLabel } from "@/components/itinerary-doc";
-import { blankDay, planFromPackage, type PackageLike } from "@/lib/itinerary-template";
+import { blankDay, defaultSharing, planFromPackage, type PackageLike } from "@/lib/itinerary-template";
+import { childPercentFor, describeChildRules, DEFAULT_CHILD_RULES, type ChildRule } from "@/lib/pricing";
 
 type Row = { _id: string; title: string; guestName: string; destination: string; startDate?: string; adults: number; children: number; status: string; updatedAt: string; dayCount: number; total: number; invoice?: string };
 
@@ -90,7 +91,7 @@ export default function ItinerariesPage() {
 function NewItineraryModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
   const { toast } = useUi();
-  const { data: st } = useApi<{ settings: { ai: { packages: PackageLike[] } } }>(open ? "/api/settings" : null, { revalidateOnFocus: false });
+  const { data: st } = useApi<{ settings: { ai: { packages: PackageLike[] }; pricing?: { childRules?: ChildRule[] } } }>(open ? "/api/settings" : null, { revalidateOnFocus: false });
   const [guest, setGuest] = useState<{ kind: "lead" | "customer"; id: string; name: string } | null>(null);
   const [pkg, setPkg] = useState("");
   const [title, setTitle] = useState("");
@@ -98,9 +99,12 @@ function NewItineraryModal({ open, onClose }: { open: boolean; onClose: () => vo
   const [days, setDays] = useState("4");
   const [adults, setAdults] = useState("2");
   const [children, setChildren] = useState("0");
+  const [ages, setAges] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const packages = st?.settings.ai.packages ?? [];
+  const rules = st?.settings.pricing?.childRules ?? DEFAULT_CHILD_RULES;
+  const childCount = Math.max(0, Math.min(20, Number(children) || 0));
 
   const create = async () => {
     setErr("");
@@ -108,10 +112,20 @@ function NewItineraryModal({ open, onClose }: { open: boolean; onClose: () => vo
     const base = p ? planFromPackage(p) : { title: title.trim(), destination: "", days: Array.from({ length: Math.min(Math.max(Number(days) || 1, 1), 60) }, (_, i) => blankDay(`Day ${i + 1}`)) };
     const finalTitle = (title.trim() || base.title || "").trim();
     if (finalTitle.length < 2) return setErr("Give the itinerary a title or choose a package.");
+    const kids = Array.from({ length: childCount }, (_, i) => ages[i] ?? "");
+    if (kids.some((a) => a === "" || !(Number(a) >= 0 && Number(a) <= 17))) return setErr("Enter each child's age (0–17) — it sets the child price.");
+    const nAdults = Number(adults) || 0;
     setBusy(true);
     try {
       const r = await api<{ itinerary: { _id: string } }>("/api/itineraries", {
-        body: { ...base, title: finalTitle, startDate: startDate || null, adults: Number(adults) || 0, children: Number(children) || 0, customer: guest?.kind === "customer" ? guest.id : undefined, lead: guest?.kind === "lead" ? guest.id : undefined },
+        body: {
+          ...base,
+          ...(p ? defaultSharing(nAdults, p) : {}),
+          childDetails: kids.map((a) => ({ age: Number(a), percent: childPercentFor(Number(a), rules) })),
+          title: finalTitle,
+          startDate: startDate || null,
+          adults: nAdults,
+          children: childCount, customer: guest?.kind === "customer" ? guest.id : undefined, lead: guest?.kind === "lead" ? guest.id : undefined },
       });
       toast("Itinerary created — add the details day by day");
       onClose();
@@ -154,6 +168,17 @@ function NewItineraryModal({ open, onClose }: { open: boolean; onClose: () => vo
             <input className="input" type="number" min={0} value={children} onChange={(e) => setChildren(e.target.value)} />
           </Field>
         </div>
+        {childCount > 0 && (
+          <div>
+            <p className="label">Children&apos;s ages</p>
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+              {Array.from({ length: childCount }, (_, i) => (
+                <input key={i} className="input" type="number" min={0} max={17} placeholder={`Child ${i + 1}`} aria-label={`Child ${i + 1} age`} value={ages[i] ?? ""} onChange={(e) => setAges((a) => Object.assign([...a], { [i]: e.target.value }))} />
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-muted">{describeChildRules(rules)} of the per-person price (from Settings).</p>
+          </div>
+        )}
         {!pkg && (
           <Field label="Number of days">
             <input className="input" type="number" min={1} max={60} value={days} onChange={(e) => setDays(e.target.value)} />

@@ -6,9 +6,10 @@ import { cn } from "@/lib/format";
 export function OpsTabs() {
   const path = usePathname();
   const tabs = [
-    { href: "/operations", label: "Tour cost sheets" },
+    { href: "/operations", label: "Tours" },
+    { href: "/operations/records", label: "Inventory (pre / post)" },
+    { href: "/operations/inventory", label: "Store stock" },
     { href: "/operations/vendors", label: "Vendors" },
-    { href: "/operations/inventory", label: "Inventory" },
   ];
   return (
     <div className="no-scrollbar mb-5 flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl bg-surface-2 p-1">

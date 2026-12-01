@@ -181,7 +181,7 @@ const ItineraryDay = z.object({
   activities: str(1000).optional().default(""),
   transport: str(200).optional().default(""),
 });
-export const ItineraryInput = z.object({
+export const ItineraryBase = z.object({
   title: str(160).min(2, "Give the itinerary a title"),
   customer: z.string().optional().nullable(),
   lead: z.string().optional().nullable(),
@@ -197,10 +197,18 @@ export const ItineraryInput = z.object({
   exclusions: optStr(4000),
   pricePerAdult: z.coerce.number().min(0).max(1e8).default(0),
   pricePerChild: z.coerce.number().min(0).max(1e8).default(0),
+  priceDouble: z.coerce.number().min(0).max(1e8).default(0),
+  priceTriple: z.coerce.number().min(0).max(1e8).default(0),
+  adultsDouble: z.coerce.number().int().min(0).max(1000).default(0),
+  adultsTriple: z.coerce.number().int().min(0).max(1000).default(0),
+  childDetails: z.array(z.object({ age: z.coerce.number().int().min(0, "Child age can't be negative").max(17, "Over 17 counts as an adult"), percent: z.coerce.number().min(0).max(100) })).max(50).default([]),
+  bestTime: optStr(160),
+  showBestTime: z.boolean().default(false),
   priceNote: optStr(300),
   notes: optStr(4000),
   status: z.enum(["draft", "sent", "confirmed"]).default("draft"),
 });
+export const ItineraryInput = ItineraryBase.refine((d) => d.adultsDouble + d.adultsTriple <= d.adults, { message: "More adults on double / triple sharing than adults travelling", path: ["adultsDouble"] }).transform((d) => (d.childDetails.length ? { ...d, children: d.childDetails.length } : d));
 
 /* ───────── Staff ───────── */
 const hhmm = z.union([z.literal(""), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM time")]);
@@ -255,12 +263,12 @@ export const OpTourInput = z
   })
   .refine((t) => !(t.endDate instanceof Date) || t.endDate >= t.startDate, { message: "End date can't be before the start date", path: ["endDate"] });
 
-const firstPayment = { advance: z.coerce.number().min(0).max(1e9).optional().default(0), advanceDate: optDate, advanceMethod: z.enum(["upi", "bank_transfer", "cash", "card", "cheque"]).optional().default("cash") };
+const firstPayment = { stage: z.enum(["pre", "post"]).default("pre"), advance: z.coerce.number().min(0).max(1e9).optional().default(0), advanceDate: optDate, advanceMethod: z.enum(["upi", "bank_transfer", "cash", "card", "cheque"]).optional().default("cash") };
 export const TourLineInput = z.discriminatedUnion("section", [
   z.object({ section: z.literal("hotels"), vendor: z.string().optional().nullable(), hotelName: str(160).min(1, "Hotel name is required"), city: optStr(80), checkIn: optDate, checkOut: optDate, rooms: z.coerce.number().int().min(0).max(500).default(0), roomType: optStr(80), mealPlan: optStr(80), amount: money0, notes: optStr(500), ...firstPayment }),
   z.object({ section: z.literal("cars"), vendor: z.string().optional().nullable(), vehicleType: optStr(80), carNumber: optStr(30), driverName: optStr(80), driverPhone: z.string().trim().max(20).optional().default(""), fromDate: optDate, toDate: optDate, amount: money0, notes: optStr(500), ...firstPayment }),
   z.object({ section: z.literal("staff"), staff: z.string().optional().nullable(), name: str(120).optional().default(""), role: optStr(80), days: z.coerce.number().min(0).max(365).default(0), amount: money0, notes: optStr(500), ...firstPayment }),
-  z.object({ section: z.literal("expenses"), category: z.enum(["train", "flight_bus", "gas", "grocery", "fresh", "meat_fish", "fuel", "food", "entry", "guide", "misc"]).default("misc"), description: optStr(200), vendor: z.string().optional().nullable(), date: optDate, quantity: z.coerce.number().min(0).max(1e6).default(0), unit: optStr(20), amount: money0, notes: optStr(500), ...firstPayment }),
+  z.object({ section: z.literal("expenses"), category: z.enum(["grocery", "gas", "train", "coolie", "tte", "misc", "fresh", "meat_fish", "flight_bus", "fuel", "food", "entry", "guide"]).default("misc"), description: optStr(200), vendor: z.string().optional().nullable(), date: optDate, quantity: z.coerce.number().min(0).max(1e6).default(0), unit: optStr(20), amount: money0, notes: optStr(500), ...firstPayment }),
 ]);
 export const LinePaymentInput = z.object({ section: z.enum(["hotels", "cars", "staff", "expenses"]), amount: z.coerce.number().positive("Enter an amount"), date: z.coerce.date(), method: z.enum(["upi", "bank_transfer", "cash", "card", "cheque"]).default("cash"), note: optStr(200) });
 
@@ -288,7 +296,7 @@ export const InventoryItemInput = z.object({
 });
 export const StockMovementInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("in"), quantity: z.coerce.number().positive("Enter the quantity"), rate: z.coerce.number().min(0), paid: z.coerce.number().min(0).default(0), vendor: z.string().optional().nullable(), date: z.coerce.date(), note: optStr(200) }),
-  z.object({ type: z.literal("out"), quantity: z.coerce.number().positive("Enter the quantity"), tour: z.string().min(1, "Choose the tour"), date: z.coerce.date(), note: optStr(200) }),
+  z.object({ type: z.literal("out"), quantity: z.coerce.number().positive("Enter the quantity"), tour: z.string().min(1, "Choose the tour"), stage: z.enum(["pre", "post"]).default("pre"), date: z.coerce.date(), note: optStr(200) }),
   z.object({ type: z.literal("adjust"), quantity: z.coerce.number().refine((v) => v !== 0, "Enter a non-zero quantity"), date: z.coerce.date(), note: str(200).min(2, "Give a reason (e.g. damaged, recount)") }),
 ]);
 

@@ -1,4 +1,4 @@
-import { body, HttpError, oid, requireUser, route } from "@/lib/api";
+import { HttpError, oid, patchBody, requireUser, route } from "@/lib/api";
 import { Attendance, Payroll, SalaryAdvance, Staff, User } from "@/lib/models";
 import { StaffInput } from "@/lib/validators";
 import { normalizePhone } from "@/lib/format";
@@ -10,7 +10,7 @@ export const PATCH = route<P>(async (req, { params }) => {
   const { id } = await params;
   const s = await Staff.findById(oid(id));
   if (!s) throw new HttpError(404, "Staff member not found.");
-  const data = await body(req, StaffInput.partial());
+  const data = await patchBody(req, StaffInput);
   if (data.user !== undefined) {
     if (data.user) {
       if (!(await User.exists({ _id: oid(data.user) }))) throw new HttpError(400, "Selected login not found.");

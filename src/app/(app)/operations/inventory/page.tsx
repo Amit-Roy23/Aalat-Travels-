@@ -45,7 +45,7 @@ export default function InventoryPage() {
   );
   return (
     <div className="animate-fade-up">
-      <PageHeader title="Operations" subtitle="Store stock — grocery, fresh items, meat & fish, gas — issued to tours at cost" actions={<Button icon={<Plus className="h-4 w-4" />} onClick={() => setEdit("new")}>Add item</Button>} />
+      <PageHeader title="Operations" subtitle="Store stock — grocery & rottenable items, LPG — issued to tours at cost" actions={<Button icon={<Plus className="h-4 w-4" />} onClick={() => setEdit("new")}>Add item</Button>} />
       <OpsTabs />
       <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <KpiCard label="Stock value" value={money(data.totals.value)} icon={<Package className="h-5 w-5" />} foot={`${data.items.length} items · at average cost`} />
@@ -197,13 +197,13 @@ function MoveModal({ target, onClose, onSaved }: { target: { item: Item; mode: M
   const mode = target?.mode;
   const { data: vendors } = useApi<{ items: { _id: string; name: string }[] }>(mode === "in" ? "/api/vendors?lite=1" : null);
   const { data: tours } = useApi<{ items: { _id: string; name: string; startDate: string; status: string }[] }>(mode === "out" ? "/api/tours" : null);
-  const [f, setF] = useState({ quantity: "", rate: "", paid: "", vendor: "", tour: "", date: toDateInput(new Date()), note: "", sign: "-" });
+  const [f, setF] = useState({ quantity: "", rate: "", paid: "", vendor: "", tour: "", stage: "pre", date: toDateInput(new Date()), note: "", sign: "-" });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (target) {
       setErr("");
-      setF({ quantity: "", rate: target.item.avgCost ? String(target.item.avgCost) : "", paid: "", vendor: "", tour: "", date: toDateInput(new Date()), note: "", sign: "-" });
+      setF({ quantity: "", rate: target.item.avgCost ? String(target.item.avgCost) : "", paid: "", vendor: "", tour: "", stage: "pre", date: toDateInput(new Date()), note: "", sign: "-" });
     }
   }, [target]);
   if (!target || !mode) return null;
@@ -219,7 +219,7 @@ function MoveModal({ target, onClose, onSaved }: { target: { item: Item; mode: M
     if (mode === "in" && Number(f.paid) > amount) return setErr("Paid can't be more than the purchase amount.");
     setBusy(true);
     try {
-      const body = mode === "in" ? { type: "in", quantity: q, rate: Number(f.rate) || 0, paid: Number(f.paid) || 0, vendor: f.vendor || null, date: f.date, note: f.note } : mode === "out" ? { type: "out", quantity: q, tour: f.tour, date: f.date, note: f.note } : { type: "adjust", quantity: f.sign === "-" ? -q : q, date: f.date, note: f.note };
+      const body = mode === "in" ? { type: "in", quantity: q, rate: Number(f.rate) || 0, paid: Number(f.paid) || 0, vendor: f.vendor || null, date: f.date, note: f.note } : mode === "out" ? { type: "out", quantity: q, tour: f.tour, stage: f.stage, date: f.date, note: f.note } : { type: "adjust", quantity: f.sign === "-" ? -q : q, date: f.date, note: f.note };
       await api(`/api/inventory/${item._id}/movements`, { body });
       toast(mode === "in" ? "Stock added" : mode === "out" ? "Issued — added to the tour's expenses" : "Stock adjusted");
       onSaved();
@@ -268,6 +268,14 @@ function MoveModal({ target, onClose, onSaved }: { target: { item: Item; mode: M
               {openTours.map((t) => <option key={t._id} value={t._id}>{t.name} · {fmtDate(t.startDate, { day: "2-digit", month: "short" })}</option>)}
             </select>
             {tours && openTours.length === 0 && <p className="mt-1 text-xs text-muted">No planned or ongoing tours. <Link href="/operations" className="font-semibold text-brand">Create one</Link></p>}
+          </Field>
+        )}
+        {mode === "out" && (
+          <Field label="Record under">
+            <select className="input" value={f.stage} onChange={(e) => setF({ ...f, stage: e.target.value })}>
+              <option value="pre">Pre-inventory (before the tour)</option>
+              <option value="post">Post-inventory (after the tour)</option>
+            </select>
           </Field>
         )}
         <Field label="Date"><input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>

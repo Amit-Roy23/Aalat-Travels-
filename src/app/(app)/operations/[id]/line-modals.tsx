@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { api, useApi } from "@/lib/client";
 import { cn, fmtDate, money, toDateInput } from "@/lib/format";
-import { EXPENSE_CATEGORIES, INVENTORY_UNITS, PAYMENT_METHODS, paymentMethodLabel, VENDOR_TYPES } from "@/lib/constants";
+import { EXPENSE_CATEGORIES, expenseCategoryLabel, INVENTORY_STAGES, INVENTORY_UNITS, PAYMENT_METHODS, paymentMethodLabel, VENDOR_TYPES, type InventoryStage } from "@/lib/constants";
 import { Button, Field, Modal, useUi } from "@/components/ui";
 import type { Summary, TourDoc } from "./page";
 
@@ -14,6 +14,7 @@ export type Line = {
   amount: number;
   paid: number;
   due: number;
+  stage?: InventoryStage;
   notes?: string;
   payments: { _id: string; amount: number; date: string; method: string; note: string }[];
   vendor?: Ref;
@@ -26,12 +27,12 @@ export type Line = {
 };
 type Saved = (d: { tour: TourDoc; summary: Summary }) => void;
 
-const TITLES: Record<Section, string> = { hotels: "hotel booking", cars: "car / vehicle", staff: "staff salary", expenses: "expense" };
-const VENDOR_HINT: Record<Section, string[]> = { hotels: ["hotel"], cars: ["transport"], staff: [], expenses: ["tickets", "grocery", "fresh", "gas", "restaurant", "guide", "other"] };
+const TITLES: Record<Section, string> = { hotels: "hotel payment", cars: "vehicle payment", staff: "staff payment", expenses: "expense" };
+const VENDOR_HINT: Record<Section, string[]> = { hotels: ["hotel"], cars: ["transport"], staff: [], expenses: ["grocery", "fresh", "gas", "tickets", "restaurant", "guide", "other"] };
 const NEW_VENDOR = "__new";
 type Form = Record<string, string>;
 
-export function LineModal({ tourId, target, onClose, onSaved, tourStart, tourEnd }: { tourId: string; target: { section: Section; line?: Line } | null; onClose: () => void; onSaved: Saved; tourStart: string; tourEnd?: string | null }) {
+export function LineModal({ tourId, target, onClose, onSaved, tourStart, tourEnd }: { tourId: string; target: { section: Section; line?: Line; category?: string; stage: InventoryStage } | null; onClose: () => void; onSaved: Saved; tourStart: string; tourEnd?: string | null }) {
   const { toast } = useUi();
   const section = target?.section;
   const { data: vendors, mutate: mutateVendors } = useApi<{ items: { _id: string; name: string; type: string; phone: string }[] }>(target && section !== "staff" ? "/api/vendors?lite=1" : null);
@@ -48,11 +49,11 @@ export function LineModal({ tourId, target, onClose, onSaved, tourStart, tourEnd
     const d = (x?: string | null) => toDateInput(x ?? undefined);
     const start = d(tourStart);
     const end = d(tourEnd) || start;
-    const common = { amount: l ? String(l.amount) : "", notes: l?.notes ?? "", vendor: (l?.vendor && l.vendor._id) || "", advance: "", advanceDate: toDateInput(new Date()), advanceMethod: "upi", newVendorName: "", newVendorPhone: "" };
+    const common = { stage: l?.stage ?? target.stage ?? "pre", amount: l ? String(l.amount) : "", notes: l?.notes ?? "", vendor: (l?.vendor && l.vendor._id) || "", advance: "", advanceDate: toDateInput(new Date()), advanceMethod: "upi", newVendorName: "", newVendorPhone: "" };
     if (target.section === "hotels") setF({ ...common, hotelName: l?.hotelName ?? "", city: l?.city ?? "", checkIn: l ? d(l.checkIn) : start, checkOut: l ? d(l.checkOut) : end, rooms: l?.rooms ? String(l.rooms) : "", roomType: l?.roomType ?? "", mealPlan: l?.mealPlan ?? "" });
     if (target.section === "cars") setF({ ...common, vehicleType: l?.vehicleType ?? "", carNumber: l?.carNumber ?? "", driverName: l?.driverName ?? "", driverPhone: l?.driverPhone ?? "", fromDate: l ? d(l.fromDate) : start, toDate: l ? d(l.toDate) : end });
     if (target.section === "staff") setF({ ...common, staff: (l?.staff && l.staff._id) || "", name: l?.name ?? "", role: l?.role ?? "", days: l?.days ? String(l.days) : "" });
-    if (target.section === "expenses") setF({ ...common, category: l?.category ?? "train", description: l?.description ?? "", date: l ? d(l.date) : start, quantity: l?.quantity ? String(l.quantity) : "", unit: l?.unit ?? "" });
+    if (target.section === "expenses") setF({ ...common, category: l?.category ?? target.category ?? "grocery", description: l?.description ?? "", date: l ? d(l.date) : start, quantity: l?.quantity ? String(l.quantity) : "", unit: l?.unit ?? "" });
   }, [target, tourStart, tourEnd]);
 
   const sortedVendors = useMemo(() => {
@@ -132,8 +133,15 @@ export function LineModal({ tourId, target, onClose, onSaved, tourStart, tourEnd
   );
 
   return (
-    <Modal open onClose={onClose} size="lg" title={`${edit ? "Edit" : "Add"} ${TITLES[section]}`} footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={save} loading={busy}>{edit ? "Save" : "Add"}</Button></>}>
+    <Modal open onClose={onClose} size="lg" title={`${edit ? "Edit" : "Add"} ${section === "expenses" ? expenseCategoryLabel(f.category ?? "misc").toLowerCase() : TITLES[section]}`} footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={save} loading={busy}>{edit ? "Save" : "Add"}</Button></>}>
       {err && <p className="mb-3 rounded-xl bg-coral-soft px-3 py-2 text-sm font-medium text-coral">{err}</p>}
+      <div className="mb-4 flex rounded-xl bg-surface-2 p-1">
+        {INVENTORY_STAGES.map((x) => (
+          <button key={x.value} type="button" onClick={() => setF((p) => ({ ...p, stage: x.value }))} className={cn("flex-1 rounded-lg px-3 py-1.5 text-[13px] font-semibold", (f.stage ?? "pre") === x.value ? "bg-surface text-ink shadow-card" : "text-muted")}>
+            {x.label}
+          </button>
+        ))}
+      </div>
       <div className="grid gap-3.5 sm:grid-cols-2">
         {section === "hotels" && (
           <>
@@ -218,10 +226,11 @@ export function LineModal({ tourId, target, onClose, onSaved, tourStart, tourEnd
                 {EXPENSE_CATEGORIES.map((c) => (
                   <option key={c.value} value={c.value}>{c.label}</option>
                 ))}
+                {!EXPENSE_CATEGORIES.some((c) => c.value === f.category) && f.category && <option value={f.category}>{expenseCategoryLabel(f.category)} (older entry)</option>}
               </select>
             </Field>
             <Field label="Description">
-              <input className="input" value={f.description ?? ""} onChange={set("description")} placeholder={f.category === "train" ? "e.g. 12 × 3AC Howrah → Jammu" : f.category === "meat_fish" ? "e.g. Chicken 10 kg" : "Details"} />
+              <input className="input" value={f.description ?? ""} onChange={set("description")} placeholder={({ train: "e.g. Tour manager & cook, 3AC Howrah → Jammu", grocery: "e.g. Rice, vegetables, chicken 10 kg", gas: "e.g. 2 LPG cylinders", coolie: "e.g. Coolie at Howrah, 18 bags", tte: "e.g. Fine for extra luggage", misc: "Details" } as Record<string, string>)[f.category ?? "misc"] ?? "Details"} />
             </Field>
             {vendorField}
             <Field label="Date">

@@ -1,5 +1,16 @@
 // Builds a starting day-by-day plan from a tour package (Settings → AI & knowledge base → Packages).
-export type PackageLike = { name: string; destination: string; duration?: string; pricePerPerson: number; inclusions?: string; highlights?: string };
+export type PackageLike = { name: string; destination: string; duration?: string; pricePerPerson: number; priceDouble?: number; priceTriple?: number; inclusions?: string; exclusions?: string; highlights?: string; bestTime?: string; showBestTime?: boolean };
+
+/** Default room sharing for a group: couples on double sharing; an odd group puts three on triple sharing. */
+export function defaultSharing(adults: number, p: { priceDouble?: number; priceTriple?: number }) {
+  const hasD = !!p.priceDouble;
+  const hasT = !!p.priceTriple;
+  if (!hasD && !hasT) return { adultsDouble: 0, adultsTriple: 0 };
+  if (hasD && hasT && adults % 2 === 1 && adults >= 3) return { adultsDouble: adults - 3, adultsTriple: 3 };
+  if (hasD) return { adultsDouble: adults % 2 === 0 ? adults : adults - 1, adultsTriple: 0 };
+  return { adultsDouble: 0, adultsTriple: adults - (adults % 3) };
+}
+const listify = (s?: string) => (s ?? "").split(/,|\n/).map((x) => x.trim()).filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1)).join("\n");
 export type DayDraft = { title: string; description: string; stay: string; meals: { breakfast: boolean; lunch: boolean; dinner: boolean }; activities: string; transport: string };
 
 export function daysFromDuration(duration?: string) {
@@ -41,10 +52,13 @@ export function planFromPackage(p: PackageLike) {
     title: p.name,
     destination: p.destination,
     days,
-    inclusions: (p.inclusions ?? "").split(/,|\n/).map((s) => s.trim()).filter(Boolean).map((s) => s[0].toUpperCase() + s.slice(1)).join("\n"),
-    exclusions: "Flights / train tickets unless mentioned\nLunch unless mentioned\nEntry tickets and personal expenses\nAnything not mentioned in inclusions",
+    inclusions: listify(p.inclusions),
+    exclusions: p.exclusions?.trim() ? listify(p.exclusions) : "Flights / train tickets unless mentioned\nLunch unless mentioned\nEntry tickets and personal expenses\nAnything not mentioned in inclusions",
     pricePerAdult: p.pricePerPerson,
-    pricePerChild: Math.round(p.pricePerPerson * 0.7),
-    priceNote: "Per person on twin sharing. Child (3–7 years) at 70% as per our child policy.",
+    priceDouble: p.priceDouble ?? 0,
+    priceTriple: p.priceTriple ?? 0,
+    bestTime: p.bestTime ?? "",
+    showBestTime: !!p.showBestTime,
+    priceNote: "",
   };
 }

@@ -1,6 +1,7 @@
 // Branded, printable itinerary (Aalat red + yellow), used for the editor preview, the share link and printing.
-import { BedDouble, Bus, CheckCircle2, MapPin, Sparkles, Utensils, XCircle } from "lucide-react";
+import { BedDouble, Bus, CheckCircle2, Globe, Mail, MapPin, Phone, Sparkles, Utensils, XCircle } from "lucide-react";
 import { fmtDate, money } from "@/lib/format";
+import { packageValue, priceLines, type ChildDetail } from "@/lib/pricing";
 
 const RED = "#C80E16";
 const YEL = "#F8C00B";
@@ -20,9 +21,16 @@ export type ItineraryDocData = {
   exclusions?: string;
   pricePerAdult?: number;
   pricePerChild?: number;
+  priceDouble?: number;
+  priceTriple?: number;
+  adultsDouble?: number;
+  adultsTriple?: number;
+  childDetails?: ChildDetail[];
+  bestTime?: string;
+  showBestTime?: boolean;
   priceNote?: string;
 };
-export type ItineraryCompany = { name?: string; tagline?: string; phone?: string; email?: string; address?: string; logo?: string };
+export type ItineraryCompany = { name?: string; tagline?: string; phone?: string; email?: string; website?: string; address?: string; footerNote?: string; logo?: string };
 
 export function dayDate(start: string | null | undefined, i: number) {
   if (!start) return null;
@@ -38,10 +46,12 @@ const lines = (s?: string) => (s ?? "").split("\n").map((l) => l.replace(/^[-•
 
 export function ItineraryDocument({ it, company }: { it: ItineraryDocData; company: ItineraryCompany }) {
   const end = dayDate(it.startDate, Math.max(it.days.length - 1, 0));
-  const total = (it.adults ?? 0) * (it.pricePerAdult ?? 0) + (it.children ?? 0) * (it.pricePerChild ?? 0);
+  const pl = priceLines(it);
+  const total = packageValue(it);
+  const childCount = it.childDetails?.length || it.children || 0;
   const inc = lines(it.inclusions);
   const exc = lines(it.exclusions);
-  const pax = [it.adults ? `${it.adults} Adult${it.adults > 1 ? "s" : ""}` : "", it.children ? `${it.children} Child${it.children > 1 ? "ren" : ""}` : ""].filter(Boolean).join(" + ");
+  const pax = [it.adults ? `${it.adults} Adult${it.adults > 1 ? "s" : ""}` : "", childCount ? `${childCount} Child${childCount > 1 ? "ren" : ""}` : ""].filter(Boolean).join(" + ");
   const facts = [
     ["Guest", it.guestName],
     ["Destination", it.destination],
@@ -49,6 +59,7 @@ export function ItineraryDocument({ it, company }: { it: ItineraryDocData; compa
     ["Duration", durationLabel(it.days.length)],
     ["Travellers", pax],
     ["Start / End", [it.startPoint, it.endPoint].filter(Boolean).join(" → ")],
+    ["Best time to visit", it.showBestTime ? it.bestTime : ""],
   ].filter(([, v]) => v);
 
   return (
@@ -79,7 +90,7 @@ export function ItineraryDocument({ it, company }: { it: ItineraryDocData; compa
               <dt className="text-[10px] font-bold uppercase tracking-wider" style={{ color: RED }}>
                 {l}
               </dt>
-              <dd className="truncate font-semibold">{v}</dd>
+              <dd className="break-words font-semibold">{v}</dd>
             </div>
           ))}
         </dl>
@@ -167,34 +178,66 @@ export function ItineraryDocument({ it, company }: { it: ItineraryDocData; compa
       )}
 
       {total > 0 && (
-        <section className="mx-4 mt-4 rounded-xl p-3 sm:mx-7" style={{ background: "#FFF5D1", boxShadow: `inset 0 0 0 1.5px ${YEL}`, breakInside: "avoid" }}>
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div className="text-[12.5px]">
-              {!!it.pricePerAdult && (
-                <p>
-                  {money(it.pricePerAdult)} per adult{it.adults ? ` × ${it.adults}` : ""}
-                </p>
-              )}
-              {!!it.pricePerChild && !!it.children && (
-                <p>
-                  {money(it.pricePerChild)} per child × {it.children}
-                </p>
-              )}
-              {it.priceNote && <p className="text-[#6b6b6b]">{it.priceNote}</p>}
-            </div>
-            <p className="font-display text-xl font-extrabold" style={{ color: RED }}>
-              Total {money(total)}
+        <section className="mx-4 mt-4 overflow-hidden rounded-xl sm:mx-7" style={{ boxShadow: `inset 0 0 0 1.5px ${YEL}`, breakInside: "avoid" }}>
+          <table className="w-full text-[12.5px]">
+            <tbody>
+              {pl.map((l) => (
+                <tr key={l.key} className="border-b border-dashed" style={{ borderColor: "#E7B92E" }}>
+                  <td className="px-3 py-1.5">
+                    <span className="font-semibold">{l.label}</span>
+                    {l.note && <span className="text-[#6b6b6b]"> · {l.note}</span>}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums text-[#555]">
+                    {l.qty} × {money(l.rate)}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-1.5 text-right font-semibold tabular-nums">{money(l.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {it.priceNote && <p className="px-3 py-1.5 text-[11.5px] text-[#6b6b6b]">{it.priceNote}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5" style={{ background: "#FFF5D1", borderTop: `2px solid ${YEL}` }}>
+            <p className="text-[12px] font-extrabold uppercase tracking-[0.18em]" style={{ color: RED }}>
+              Package value
+            </p>
+            <p className="font-display text-[22px] font-extrabold tabular-nums" style={{ color: RED }}>
+              {money(total)}
             </p>
           </div>
         </section>
       )}
 
-      <footer className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4 py-2 text-center text-[11.5px] font-semibold text-white" style={{ background: RED, borderTop: `3px solid ${YEL}` }}>
-        <span className="inline-flex items-center gap-1">
-          <MapPin className="h-3.5 w-3.5" /> {company.address || company.name}
-        </span>
-        {company.phone && <span>📞 {company.phone}</span>}
-        {company.email && <span>✉ {company.email}</span>}
+      <footer className="mt-5 space-y-0.5 px-4 py-2.5 text-center text-white" style={{ background: RED, borderTop: `3px solid ${YEL}` }}>
+        {company.address && (
+          <p className="flex items-start justify-center gap-1 text-[11.5px] font-semibold">
+            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span>{company.address}</span>
+          </p>
+        )}
+        {(company.phone || company.email || company.website) && (
+          <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[11.5px] font-semibold">
+            {company.phone && (
+              <span className="inline-flex items-center gap-1">
+                <Phone className="h-3 w-3" /> {company.phone.replace(/\s*\/\s*/g, " | ")}
+              </span>
+            )}
+            {company.email && (
+              <span className="inline-flex items-center gap-1">
+                <Mail className="h-3 w-3" /> {company.email}
+              </span>
+            )}
+            {company.website && (
+              <span className="inline-flex items-center gap-1">
+                <Globe className="h-3 w-3" /> {company.website}
+              </span>
+            )}
+          </p>
+        )}
+        {company.footerNote && (
+          <p className="text-[11px] font-bold" style={{ color: YEL }}>
+            {company.footerNote}
+          </p>
+        )}
+        {!company.address && !company.phone && !company.email && <p className="text-[11.5px] font-semibold">{company.name}</p>}
       </footer>
     </article>
   );

@@ -45,7 +45,14 @@ const ItinerarySchema = new Schema(
     inclusions: { type: String, default: "" },
     exclusions: { type: String, default: "" },
     pricePerAdult: { type: Number, default: 0, min: 0 },
-    pricePerChild: { type: Number, default: 0, min: 0 },
+    pricePerChild: { type: Number, default: 0, min: 0 }, // older itineraries: flat child price
+    priceDouble: { type: Number, default: 0, min: 0 },
+    priceTriple: { type: Number, default: 0, min: 0 },
+    adultsDouble: { type: Number, default: 0, min: 0 },
+    adultsTriple: { type: Number, default: 0, min: 0 },
+    childDetails: { type: [new Schema({ age: { type: Number, required: true, min: 0, max: 17 }, percent: { type: Number, required: true, min: 0, max: 100 } }, { _id: false })], default: [] },
+    bestTime: { type: String, default: "" },
+    showBestTime: { type: Boolean, default: false },
     priceNote: { type: String, default: "" },
     notes: { type: String, default: "" },
     status: { type: String, enum: ITINERARY_STATUS_VALUES, default: "draft" },
@@ -88,6 +95,7 @@ const LinePaymentSchema = new Schema({
   note: { type: String, default: "" },
 });
 const base = {
+  stage: { type: String, enum: ["pre", "post"], default: "pre" }, // pre-inventory (before the tour) or post-inventory (after)
   amount: { type: Number, required: true, min: 0 },
   payments: { type: [LinePaymentSchema], default: [] },
   notes: { type: String, default: "" },

@@ -138,22 +138,42 @@ export function languageName(code?: string | null) {
 }
 
 /* ───────── Operations ───────── */
+// Expense heads on a tour's inventory sheet (with hotels, vehicles and staff they make the 9 heads Aalat records).
 export const EXPENSE_CATEGORIES = [
-  { value: "train", label: "Train tickets" },
-  { value: "flight_bus", label: "Flight / Bus tickets" },
-  { value: "gas", label: "Gas (cylinder)" },
-  { value: "grocery", label: "Grocery" },
-  { value: "fresh", label: "Fresh items (veg / fruits / dairy)" },
-  { value: "meat_fish", label: "Fish / Chicken / Mutton" },
-  { value: "fuel", label: "Fuel / Diesel" },
-  { value: "food", label: "Restaurant / Food" },
-  { value: "entry", label: "Entry tickets / Permits" },
-  { value: "guide", label: "Guide / Local help" },
-  { value: "misc", label: "Other / Miscellaneous" },
+  { value: "grocery", label: "Grocery & rottenable items" },
+  { value: "gas", label: "LPG expenditure" },
+  { value: "train", label: "Staff train fares" },
+  { value: "coolie", label: "Coolie charges" },
+  { value: "tte", label: "TTE fines" },
+  { value: "misc", label: "Miscellaneous expenses" },
 ] as const;
-export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number]["value"];
-export const EXPENSE_CATEGORY_VALUES = EXPENSE_CATEGORIES.map((c) => c.value) as [ExpenseCategory, ...ExpenseCategory[]];
-export const expenseCategoryLabel = (v: string) => EXPENSE_CATEGORIES.find((c) => c.value === v)?.label ?? v;
+// Older entries keep their category and are shown under one of the heads above.
+export const LEGACY_EXPENSE_CATEGORIES = [
+  { value: "fresh", label: "Fresh items", head: "grocery" },
+  { value: "meat_fish", label: "Fish / Chicken / Mutton", head: "grocery" },
+  { value: "flight_bus", label: "Flight / Bus tickets", head: "misc" },
+  { value: "fuel", label: "Fuel / Diesel", head: "misc" },
+  { value: "food", label: "Restaurant / Food", head: "misc" },
+  { value: "entry", label: "Entry tickets / Permits", head: "misc" },
+  { value: "guide", label: "Guide / Local help", head: "misc" },
+] as const;
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number]["value"] | (typeof LEGACY_EXPENSE_CATEGORIES)[number]["value"];
+export const EXPENSE_CATEGORY_VALUES = [...EXPENSE_CATEGORIES.map((c) => c.value), ...LEGACY_EXPENSE_CATEGORIES.map((c) => c.value)] as [ExpenseCategory, ...ExpenseCategory[]];
+export const expenseHead = (v?: string | null) => (EXPENSE_CATEGORIES.some((c) => c.value === v) ? v! : LEGACY_EXPENSE_CATEGORIES.find((c) => c.value === v)?.head ?? "misc");
+export const expenseCategoryLabel = (v: string) => EXPENSE_CATEGORIES.find((c) => c.value === v)?.label ?? LEGACY_EXPENSE_CATEGORIES.find((c) => c.value === v)?.label ?? v;
+
+/** The nine heads of the tour-wise inventory record, in the client's order. */
+export const INVENTORY_HEADS = [
+  { key: "hotels", label: "Hotel payment records" },
+  { key: "cars", label: "Vehicle payment records" },
+  { key: "staff", label: "Staff payment records" },
+  ...EXPENSE_CATEGORIES.map((c) => ({ key: c.value, label: c.label })),
+] as const;
+export const INVENTORY_STAGES = [
+  { value: "pre", label: "Pre-inventory" },
+  { value: "post", label: "Post-inventory" },
+] as const;
+export type InventoryStage = (typeof INVENTORY_STAGES)[number]["value"];
 
 export const VENDOR_TYPES = [
   { value: "hotel", label: "Hotel / Resort" },

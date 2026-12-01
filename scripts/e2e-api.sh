@@ -97,6 +97,22 @@ check "itinerary duplicated" $(req -X POST $B/api/itineraries/$ITID/duplicate | 
 ITOK=$(req $B/api/itineraries/$ITID | jq_ "d['itinerary']['shareToken']")
 check "public itinerary link (no login, notes hidden)" $(curl -s $B/api/public/itineraries/$ITOK | jq_ "d['itinerary']['title'].replace(' ','_')+'/'+str('notes' in d['itinerary'])") Sikkim_Family_Tour/False
 check "itinerary page public" $(curl -s -o /dev/null -w "%{http_code}" $B/it/$ITOK) 200
+check "sharing split above adults rejected" $(code -d '{"title":"Bad split","adults":2,"adultsDouble":2,"adultsTriple":1}' $B/api/itineraries) 400
+IP=$(req -d '{"title":"E2E Pricing","adults":5,"pricePerAdult":25000,"priceDouble":22000,"priceTriple":20000,"adultsDouble":2,"adultsTriple":3,"children":9,"childDetails":[{"age":5,"percent":60},{"age":3,"percent":0}],"bestTime":"Oct – Mar","showBestTime":true}' $B/api/itineraries)
+IPID=$(echo "$IP" | jq_ "d['itinerary']['_id']")
+check "children count follows child ages" $(echo "$IP" | jq_ "d['itinerary']['children']") 2
+check "package value: 2 double + 3 triple + child 60% of per-person" $(req "$B/api/itineraries?q=E2E%20Pricing" | jq_ "int(d['items'][0]['total'])") $((2*22000+3*20000+15000))
+check "PATCH can't put more on sharing than adults" $(code -X PATCH -d '{"adults":1}' $B/api/itineraries/$IPID) 400
+check "partial update keeps other fields" $(req -X PATCH -d '{"title":"E2E Pricing 2"}' $B/api/itineraries/$IPID | jq_ "'%d/%d/%d' % (d['itinerary']['priceDouble'], d['itinerary']['adultsTriple'], len(d['itinerary']['childDetails']))") 22000/3/2
+check "staff partial update keeps salary" $(SX=$(req -d '{"name":"E2E Patch Staff","salary":15000}' $B/api/staff | jq_ "d['staff']['_id']"); req -X PATCH -d '{"designation":"Driver"}' $B/api/staff/$SX | jq_ "int(d['staff']['salary'])"; req -X DELETE $B/api/staff/$SX >/dev/null) 15000
+check "best time toggle saved" $(req -X PATCH -d '{"showBestTime":false}' $B/api/itineraries/$IPID | jq_ "d['itinerary']['showBestTime']") False
+req -X DELETE $B/api/itineraries/$IPID >/dev/null
+check "child price rules saved" $(req -X PATCH -d '{"pricing":{"childRules":[{"upToAge":4,"percent":0},{"upToAge":11,"percent":60},{"upToAge":17,"percent":100}]}}' $B/api/settings | jq_ "d['settings']['pricing']['childRules'][1]['percent']") 60
+check "duplicate child age bands rejected" $(code -X PATCH -d '{"pricing":{"childRules":[{"upToAge":4,"percent":0},{"upToAge":4,"percent":50}]}}' $B/api/settings) 400
+check "package double / triple price & exclusions saved" $(req $B/api/settings | python3 -c "import json,sys;d=json.load(sys.stdin);print(any(p.get('priceDouble',0)>0 and p.get('exclusions') for p in d['settings']['ai']['packages']))") True
+check "letterhead contact details present" $(req $B/api/settings | jq_ "d['settings']['company']['email']+'|'+d['settings']['company']['website']") "aalat.info@gmail.com|www.planneraalat.com"
+AI=$(req -d "{\"customer\":\"$CID\",\"issueDate\":\"$TODAY\",\"dueDate\":\"$NEXT\",\"taxRate\":0,\"installments\":[{\"label\":\"Advance\",\"percent\":$(python3 -c "print(round(14500/72500*100,6))"),\"dueDate\":\"$TODAY\"},{\"label\":\"Balance\",\"percent\":$(python3 -c "print(round(58000/72500*100,6))"),\"dueDate\":\"$NEXT\"}],\"items\":[{\"description\":\"Pkg\",\"quantity\":1,\"rate\":72500}]}" $B/api/invoices)
+check "part payments entered as amounts keep exact rupees" $(echo "$AI" | jq_ "'%d/%d' % (d['invoice']['installments'][0]['amount'], d['invoice']['installments'][1]['amount'])") 14500/58000
 IVI=$(req -d "{\"customer\":\"$CID\",\"itinerary\":\"$ITID\",\"issueDate\":\"$TODAY\",\"dueDate\":\"$NEXT\",\"items\":[{\"description\":\"Sikkim — per adult\",\"quantity\":2,\"rate\":20000}]}" $B/api/invoices | jq_ "d['invoice']['_id']")
 check "invoice links back to itinerary (confirmed)" $(req $B/api/itineraries/$ITID | jq_ "d['itinerary']['status']+'/'+str(d['itinerary']['invoice']['_id']=='$IVI')") confirmed/True
 echo "Invoice for a lead (auto-convert)"
@@ -199,6 +215,13 @@ check "staff line takes name from staff" $(echo "$R" | jq_ "d['tour']['staff'][0
 check "staff line needs name or staff" $(code -d '{"section":"staff","amount":100}' $B/api/tours/$TID/lines) 400
 req -d "{\"section\":\"expenses\",\"category\":\"train\",\"description\":\"12 x 3AC\",\"amount\":18000,\"advance\":18000}" $B/api/tours/$TID/lines >/dev/null
 R=$(req -d "{\"section\":\"expenses\",\"category\":\"meat_fish\",\"description\":\"Chicken 10kg\",\"amount\":2600}" $B/api/tours/$TID/lines)
+R2=$(req -d "{\"section\":\"expenses\",\"stage\":\"post\",\"category\":\"coolie\",\"description\":\"Coolie at Howrah\",\"amount\":900,\"advance\":900}" $B/api/tours/$TID/lines)
+check "coolie charge under post-inventory head" $(echo "$R2" | jq_ "int(d['summary']['heads']['coolie']['post']['amount'])") 900
+check "stage totals add up to total investment" $(echo "$R2" | jq_ "d['summary']['stages']['pre']['amount']+d['summary']['stages']['post']['amount']==d['summary']['cost']") True
+check "old categories fold into the 9 heads" $(echo "$R2" | jq_ "int(d['summary']['heads']['grocery']['pre']['amount'])") 2600
+check "unknown expense head rejected" $(code -d '{"section":"expenses","category":"party","amount":1}' $B/api/tours/$TID/lines) 400
+CL=$(echo "$R2" | jq_ "[e['_id'] for e in d['tour']['expenses'] if e['category']=='coolie'][0]")
+req -X DELETE "$B/api/tours/$TID/lines/$CL?section=expenses" >/dev/null
 check "total investment" $(echo "$R" | jq_ "int(d['summary']['cost'])") 116100
 check "total paid" $(echo "$R" | jq_ "int(d['summary']['paid'])") 46000
 check "total due" $(echo "$R" | jq_ "int(d['summary']['due'])") 70100
@@ -220,18 +243,19 @@ check "moving average cost" $(req -d "{\"type\":\"in\",\"quantity\":50,\"rate\":
 check "issue more than stock rejected" $(code -d "{\"type\":\"out\",\"quantity\":500,\"tour\":\"$TID\",\"date\":\"$TODAY\"}" $B/api/inventory/$IT/movements) 400
 OUT=$(req -d "{\"type\":\"out\",\"quantity\":20,\"tour\":\"$TID\",\"date\":\"$TODAY\"}" $B/api/inventory/$IT/movements | jq_ "d['movement']['_id']")
 check "issue lowers stock" $(req $B/api/inventory/$IT | jq_ "'%g' % d['item']['stock']") 80
-check "issue adds tour grocery line at avg cost" $(req $B/api/tours/$TID | jq_ "int(d['summary']['categories']['grocery']['amount'])") 1800
+check "issue adds tour grocery line at avg cost" $(req $B/api/tours/$TID | jq_ "int(d['summary']['categories']['grocery']['amount'])") $((1800+2600))
 check "vendor purchase due" $(req $B/api/vendors/$VG | jq_ "int(d['totals']['due'])") 2000
 check "negative adjust beyond stock rejected" $(code -d "{\"type\":\"adjust\",\"quantity\":-500,\"date\":\"$TODAY\",\"note\":\"recount\"}" $B/api/inventory/$IT/movements) 400
 GL=$(req $B/api/tours/$TID | jq_ "[e for e in d['tour']['expenses'] if e.get('stockMovement')][0]['_id']")
 req -X DELETE "$B/api/tours/$TID/lines/$GL?section=expenses" >/dev/null
 check "deleting store line returns stock" $(req $B/api/inventory/$IT | jq_ "'%g' % d['item']['stock']") 100
+check "store issue recorded under post-inventory" $(OUT2=$(req -d "{\"type\":\"in\",\"quantity\":5,\"rate\":100,\"paid\":500,\"date\":\"$TODAY\"}" $B/api/inventory/$IT/movements >/dev/null; req -d "{\"type\":\"out\",\"quantity\":2,\"tour\":\"$TID\",\"stage\":\"post\",\"date\":\"$TODAY\"}" $B/api/inventory/$IT/movements >/dev/null); req $B/api/tours/$TID | jq_ "[e['stage'] for e in d['tour']['expenses'] if e.get('stockMovement')][-1]") post
 check "low stock flag" $(req -d "{\"type\":\"adjust\",\"quantity\":-95,\"date\":\"$TODAY\",\"note\":\"damaged\"}" $B/api/inventory/$IT/movements >/dev/null; req $B/api/inventory | jq_ "[i for i in d['items'] if i['_id']=='$IT'][0]['low']") True
 check "delete purchase already used blocked" $(code -X DELETE $B/api/inventory/movements/$(req $B/api/inventory/$IT | jq_ "[m for m in d['movements'] if m['type']=='in'][-1]['_id']")) 409
 check "item with history can't be deleted" $(code -X DELETE $B/api/inventory/$IT) 409
 check "used vendor is deactivated not deleted" $(req -X DELETE $B/api/vendors/$VH | jq_ "d.get('deactivated')") True
 OUT=$(req -d "{\"type\":\"out\",\"quantity\":5,\"tour\":\"$TID\",\"date\":\"$TODAY\"}" $B/api/inventory/$IT/movements | jq_ "d['movement']['_id']")
-check "deleting tour returns issued stock" $(req -X DELETE $B/api/tours/$TID >/dev/null; req $B/api/inventory/$IT | jq_ "'%g' % d['item']['stock']") 5
+check "deleting tour returns issued stock" $(req -X DELETE $B/api/tours/$TID >/dev/null; req $B/api/inventory/$IT | jq_ "'%g' % d['item']['stock']") 10
 req -X DELETE $B/api/staff/$SID2 >/dev/null
 echo "Guest bookings (group departure register)"
 GT=$(req -d "{\"name\":\"E2E Desert Group\",\"startDate\":\"$NEXT\",\"pax\":10}" $B/api/tours | jq_ "d['tour']['_id']")
