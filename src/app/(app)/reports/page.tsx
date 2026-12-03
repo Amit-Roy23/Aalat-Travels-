@@ -7,6 +7,7 @@ import { LEAD_STATUSES, languageName, sourceLabel } from "@/lib/constants";
 import { Avatar, Card, ErrorState, PageHeader, PageLoader, toneDot } from "@/components/ui";
 import { BarList, RevenueChart } from "@/components/charts";
 import { useMe } from "@/components/session";
+import { SalesReport } from "./sales-report";
 
 type Rep = {
   funnel: Record<string, number>;
@@ -27,10 +28,28 @@ const PRESETS = [
 
 export default function ReportsPage() {
   const me = useMe();
+  const [tab, setTab] = useState<"sales" | "leads">("sales");
   const [to, setTo] = useState(toDateInput(new Date()));
   const [from, setFrom] = useState(toDateInput(new Date(Date.now() - 89 * 86400000)));
-  const { data, error, mutate } = useApi<Rep>(me.user.role === "admin" ? `/api/reports${qs({ from, to })}` : null);
+  const { data, error, mutate } = useApi<Rep>(me.user.role === "admin" && tab === "leads" ? `/api/reports${qs({ from, to })}` : null);
   if (me.user.role !== "admin") return <ErrorState error={new Error("Reports are available to admins only.")} />;
+  const tabs = (
+    <div className="no-print no-scrollbar mb-5 flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl bg-surface-2 p-1">
+      {([["sales", "Sales report (weekly / monthly)"], ["leads", "Leads, team & revenue"]] as const).map(([v, l]) => (
+        <button key={v} onClick={() => setTab(v)} className={cn("shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold", tab === v ? "bg-surface text-ink shadow-card" : "text-muted hover:text-ink")}>
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+  if (tab === "sales")
+    return (
+      <div className="animate-fade-up">
+        <PageHeader title="Reports" subtitle="Weekly and monthly sales, payments received and who sold what." />
+        {tabs}
+        <SalesReport />
+      </div>
+    );
   if (error) return <ErrorState error={error} retry={() => mutate()} />;
   const total = data ? Object.values(data.funnel).reduce((a, b) => a + b, 0) : 0;
   const reached = (statuses: string[]) => (data ? statuses.reduce((s, k) => s + (data.funnel[k] ?? 0), 0) : 0);
@@ -64,6 +83,7 @@ export default function ReportsPage() {
           </div>
         }
       />
+      {tabs}
       {!data ? (
         <PageLoader />
       ) : (

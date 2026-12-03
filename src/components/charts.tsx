@@ -56,11 +56,11 @@ export function TrendChart({ data }: { data: { date: string; leads: number; conv
   );
 }
 
-export function RevenueChart({ data, fmt }: { data: { month: string; billed: number; collected: number }[]; fmt: (v: number) => string }) {
-  const mFmt = (m: string) => new Date(m + "-01T00:00:00").toLocaleDateString("en-IN", { month: "short", year: "2-digit" });
+export function RevenueChart({ data, fmt, labelFmt, names = ["Billed", "Collected"] }: { data: { month: string; billed: number; collected: number }[]; fmt: (v: number) => string; labelFmt?: (k: string) => string; names?: [string, string] }) {
+  const mFmt = labelFmt ?? ((m: string) => new Date(m + "-01T00:00:00").toLocaleDateString("en-IN", { month: "short", year: "2-digit" }));
   return (
     <div>
-      <Legend items={[{ label: "Billed", color: "var(--series-1)" }, { label: "Collected", color: "var(--series-2)" }]} />
+      <Legend items={[{ label: names[0], color: "var(--series-1)" }, { label: names[1], color: "var(--series-2)" }]} />
       <div className="mt-3 h-64">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 6, right: 6, left: 4, bottom: 0 }} barGap={2} barCategoryGap="28%">
@@ -68,8 +68,8 @@ export function RevenueChart({ data, fmt }: { data: { month: string; billed: num
             <XAxis dataKey="month" {...axis} tickFormatter={mFmt} />
             <YAxis {...axis} tickFormatter={(v) => fmt(v)} width={64} />
             <Tooltip content={<Tip fmt={fmt} labelFmt={mFmt} />} cursor={{ fill: "rgb(var(--surface-2))" }} />
-            <Bar dataKey="billed" name="Billed" fill="var(--series-1)" radius={[4, 4, 0, 0]} maxBarSize={28} />
-            <Bar dataKey="collected" name="Collected" fill="var(--series-2)" radius={[4, 4, 0, 0]} maxBarSize={28} />
+            <Bar dataKey="billed" name={names[0]} fill="var(--series-1)" radius={[4, 4, 0, 0]} maxBarSize={28} />
+            <Bar dataKey="collected" name={names[1]} fill="var(--series-2)" radius={[4, 4, 0, 0]} maxBarSize={28} />
           </BarChart>
         </ResponsiveContainer>
       </div>

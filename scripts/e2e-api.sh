@@ -283,6 +283,19 @@ check "cancelled booking left out of totals" $(req -X PATCH -d '{"guestName":"E2
 check "booking deleted" $(req -X DELETE $B/api/tours/$GT/bookings/$B2 | jq_ "len(d['tour']['bookings'])") 1
 check "tour list shows booking count" $(req "$B/api/tours?q=E2E%20Desert" | jq_ "d['items'][0]['counts']['bookings']") 1
 req -X DELETE $B/api/tours/$GT >/dev/null
+echo "Sales reports"
+W=$(req "$B/api/reports/sales?period=week")
+check "weekly report starts on Monday" $(echo "$W" | jq_ "__import__('datetime').date.fromisoformat(d['key']).weekday()") 0
+check "weekly sales = sum of listed sales" $(echo "$W" | jq_ "round(sum(x['value'] for x in d['sales']),2)==d['summary']['sales']") True
+check "weekly received = sum of listed payments" $(echo "$W" | jq_ "round(sum(x['amount'] for x in d['receipts']),2)==d['summary']['collected']") True
+check "weekly trend: 12 weeks, last = this week" $(echo "$W" | jq_ "str(len(d['trend']))+'/'+str(d['trend'][-1]['billed']==d['summary']['sales'])") 12/True
+check "this week includes today's invoice" $(echo "$W" | jq_ "any(x['ref']=='$(req $B/api/invoices/$IID | jq_ "d['invoice']['number']")' for x in d['sales'])") True
+M=$(req "$B/api/reports/sales?period=month")
+check "monthly report = this month" $(echo "$M" | jq_ "d['key']") $(TZ=Asia/Kolkata date +%Y-%m)
+check "month sales ≥ week sales" $(python3 -c "print($(echo "$M" | jq_ "d['summary']['sales']") >= $(echo "$W" | jq_ "d['summary']['sales']") or '$(TZ=Asia/Kolkata date +%d)' < '07')") True
+check "previous month navigation" $(req "$B/api/reports/sales?period=month&key=2026-01" | jq_ "d['prevKey']+'/'+d['nextKey']") 2025-12/2026-02
+check "any date maps to its week's Monday" $(req "$B/api/reports/sales?period=week&key=2026-12-03" | jq_ "d['key']") 2026-11-30
+check "bad period rejected" $(code "$B/api/reports/sales?period=year") 400
 echo "Agent permissions"
 cp $J $A; J=$(mktemp)
 check "agent login" $(code -d '{"email":"priya@demo.aalattravels.in","password":"Demo@1234"}' $B/api/auth/login) 200
@@ -291,6 +304,7 @@ check "agent sees only own leads" $MINE 1
 OTHER=$(curl -s -b $A "$B/api/leads?limit=100" | python3 -c "import json,sys;d=json.load(sys.stdin);print(next(l['_id'] for l in d['items'] if l.get('assignedTo',{}).get('name')=='Arjun Das'))")
 check "agent blocked from others' lead" $(code $B/api/leads/$OTHER) 403
 check "agent blocked from reports" $(code $B/api/reports) 403
+check "agent blocked from sales report" $(code "$B/api/reports/sales?period=week") 403
 check "agent cannot change settings" $(code -X PATCH -d '{"company":{"name":"X"}}' $B/api/settings) 403
 check "agent blocked from operations" $(code $B/api/tours) 403
 check "agent blocked from vendors" $(code $B/api/vendors) 403
