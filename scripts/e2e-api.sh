@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Business-logic smoke test against a running server. Usage: scripts/e2e-api.sh http://localhost:3100 admin@email password
+# Google Sheet sync tests run when SHEET_FILE points to the CSV a local test server serves at 127.0.0.1:3199 (server started with SHEET_SYNC_TEST_HOSTS=127.0.0.1:3199).
 B=${1:-http://localhost:3100}; E=${2}; P=${3}
 J=$(mktemp); A=$(mktemp)
 pass=0; fail=0
@@ -296,6 +297,44 @@ check "month sales ≥ week sales" $(python3 -c "print($(echo "$M" | jq_ "d['sum
 check "previous month navigation" $(req "$B/api/reports/sales?period=month&key=2026-01" | jq_ "d['prevKey']+'/'+d['nextKey']") 2025-12/2026-02
 check "any date maps to its week's Monday" $(req "$B/api/reports/sales?period=week&key=2026-12-03" | jq_ "d['key']") 2026-11-30
 check "bad period rejected" $(code "$B/api/reports/sales?period=year") 400
+echo "Google Sheet auto-import"
+SHEETF=${SHEET_FILE:-}
+if [ -n "$SHEETF" ]; then
+U1=$(date +%s%N | tail -c 9)
+printf 'Timestamp,Customer Name,Contact Number,Email,Destination,No of Persons,Remarks,Hotel\n1/12,Sheet Alpha,98%s01,,Goa,2,Honeymoon,3 star\n1/12,Sheet Beta,98%s02,beta@x.in,Kashmir,4 adults,,\n1/12,No Contact,,,Goa,,,\n' $U1 $U1 > $SHEETF
+check "non-Google link rejected" $(code -d '{"url":"https://example.com/sheet.csv"}' $B/api/lead-sheets/preview) 400
+check "unshared sheet explained" $(req -d '{"url":"http://127.0.0.1:3199/private"}' $B/api/lead-sheets/preview | jq_ "'Anyone with the link' in d['error']") True
+PV=$(req -d '{"url":"http://127.0.0.1:3199/sheet.csv"}' $B/api/lead-sheets/preview)
+check "preview guesses columns" $(echo "$PV" | jq_ "d['mapping']['phone']+'|'+d['mapping']['name']" | tr " " "_") "Contact_Number|Customer_Name"
+check "preview: rows with a contact" $(echo "$PV" | jq_ "'%d/%d' % (d['withContact'], d['total'])") 2/3
+SH=$(req -d '{"name":"E2E Leads sheet","url":"http://127.0.0.1:3199/sheet.csv","startWith":"all","intervalMinutes":5}' $B/api/lead-sheets)
+SHID=$(echo "$SH" | jq_ "d['sheet']['_id']")
+check "first sync imports existing rows" $(echo "$SH" | jq_ "'%d/%d' % (d['sync']['result']['created'], d['sync']['result']['noContact'])") 2/1
+check "lead created from sheet row" $(req "$B/api/leads?q=Sheet%20Alpha" | jq_ "d['items'][0]['source']+'|'+d['items'][0]['destination']") "sheet|Goa"
+check "extra columns kept in notes" $(req $B/api/leads/$(req "$B/api/leads?q=Sheet%20Alpha" | jq_ "d['items'][0]['_id']") | jq_ "'Hotel: 3 star' in d['lead']['requirements']") True
+check "re-sync adds nothing new" $(req -X POST $B/api/lead-sheets/$SHID/sync | jq_ "'%d/%d' % (d['result']['created'], d['result']['skipped'])") 0/2
+printf '1/12,Sheet Gamma,98%s03,,Kerala,3,New row,\n' $U1 >> $SHEETF
+check "new row in sheet → new lead" $(req -X POST $B/api/lead-sheets/$SHID/sync | jq_ "d['result']['created']") 1
+check "lead assigned round-robin" $(req "$B/api/leads?q=Sheet%20Gamma" | jq_ "bool(d['items'][0].get('assignedTo'))") True
+check "deleting a lead doesn't bring it back" $(req -X DELETE $B/api/leads/$(req "$B/api/leads?q=Sheet%20Gamma" | jq_ "d['items'][0]['_id']") >/dev/null; req -X POST $B/api/lead-sheets/$SHID/sync >/dev/null; req "$B/api/leads?q=Sheet%20Gamma" | jq_ "len(d['items'])") 0
+SH2=$(req -d '{"name":"E2E New only","url":"http://127.0.0.1:3199/sheet.csv","startWith":"new"}' $B/api/lead-sheets)
+check "start with new rows only: existing rows not imported" $(echo "$SH2" | jq_ "d['sync']['result']['created']") 0
+SH2ID=$(echo "$SH2" | jq_ "d['sheet']['_id']")
+printf '1/12,Sheet Delta,98%s04,,Sikkim,2,,\n' $U1 >> $SHEETF
+check "…then picks up the next new row" $(req -X POST $B/api/lead-sheets/$SH2ID/sync | jq_ "d['result']['created']") 1
+check "same person in both sheets isn't duplicated" $(req -X POST $B/api/lead-sheets/$SHID/sync >/dev/null; req "$B/api/leads?q=98${U1}04" | jq_ "len(d['items'])") 1
+check "paused sheet" $(req -X PATCH -d '{"active":false}' $B/api/lead-sheets/$SH2ID | jq_ "d['sheet']['active']") False
+TOK=$(req $B/api/lead-sheets | jq_ "[s for s in d['items'] if s['_id']=='$SHID'][0]['pushToken']")
+SH3=$(req -d '{"name":"E2E Script","mode":"script","startWith":"all"}' $B/api/lead-sheets)
+TOK3=$(echo "$SH3" | jq_ "d['sheet']['pushToken']")
+check "Apps Script push with wrong token rejected" $(code -d '{"values":[["Name","Phone"],["X","9800000000"]]}' $B/api/webhooks/sheets/wrongtokenwrongtokenwrong) 401
+check "Apps Script push creates leads" $(curl -s -H 'content-type: application/json' -d "{\"values\":[[\"Name\",\"Mobile\",\"Destination\"],[\"Pushed One\",\"97${U1}05\",\"Ladakh\"],[\"Pushed One\",\"97${U1}05\",\"Ladakh\"]]}" $B/api/webhooks/sheets/$TOK3 | jq_ "'%d/%d' % (d['created'], d['skipped'])") 1/1
+check "sheet status shows last result" $(req $B/api/lead-sheets | jq_ "[s for s in d['items'] if s['_id']=='$SHID'][0]['lastStatus']") ok
+check "bad link stops with a clear error" $(req -X PATCH -d '{"url":"http://127.0.0.1:3199/private"}' $B/api/lead-sheets/$SHID >/dev/null; req -X POST $B/api/lead-sheets/$SHID/sync | jq_ "d['ok']") False
+check "file import skips leads already in CRM" $(req -d "{\"headers\":[\"Name\",\"Phone\"],\"rows\":[[\"Sheet Alpha again\",\"98${U1}01\"],[\"File Only\",\"96${U1}06\"]],\"mapping\":{\"name\":\"Name\",\"phone\":\"Phone\"}}" $B/api/leads/import | jq_ "'%d/%d' % (d['created'], d['skipped'])") 1/1
+check "file import needs a phone/email column" $(code -d '{"headers":["Name"],"rows":[["A"]],"mapping":{"name":"Name"}}' $B/api/leads/import) 400
+for x in $SHID $SH2ID $(echo "$SH3" | jq_ "d['sheet']['_id']"); do req -X DELETE $B/api/lead-sheets/$x >/dev/null; done
+fi
 echo "Agent permissions"
 cp $J $A; J=$(mktemp)
 check "agent login" $(code -d '{"email":"priya@demo.aalattravels.in","password":"Demo@1234"}' $B/api/auth/login) 200
@@ -304,6 +343,8 @@ check "agent sees only own leads" $MINE 1
 OTHER=$(curl -s -b $A "$B/api/leads?limit=100" | python3 -c "import json,sys;d=json.load(sys.stdin);print(next(l['_id'] for l in d['items'] if l.get('assignedTo',{}).get('name')=='Arjun Das'))")
 check "agent blocked from others' lead" $(code $B/api/leads/$OTHER) 403
 check "agent blocked from reports" $(code $B/api/reports) 403
+check "agent blocked from sheet settings" $(code $B/api/lead-sheets) 403
+check "agent blocked from lead import" $(code -d "{}" $B/api/leads/import) 403
 check "agent blocked from sales report" $(code "$B/api/reports/sales?period=week") 403
 check "agent cannot change settings" $(code -X PATCH -d '{"company":{"name":"X"}}' $B/api/settings) 403
 check "agent blocked from operations" $(code $B/api/tours) 403
