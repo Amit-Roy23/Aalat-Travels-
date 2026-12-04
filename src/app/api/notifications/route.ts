@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { body, requireUser, route } from "@/lib/api";
+import { after } from "next/server";
 import { FollowUp, Notification } from "@/lib/models";
+import { syncDueSheets } from "@/lib/services/sheet-sync";
 
 export const GET = route(async () => {
   const user = await requireUser();
@@ -15,6 +17,8 @@ export const GET = route(async () => {
       .populate("customer", "name")
       .lean(),
   ]);
+  // While anyone has the CRM open, connected Google Sheets are checked for new leads in the background.
+  after(() => syncDueSheets().catch((e) => console.error("sheet auto-sync", e)));
   return { items, unread, reminders };
 });
 

@@ -23,6 +23,7 @@ export const LEAD_SOURCES = [
   { value: "walk_in", label: "Walk-in" },
   { value: "phone_call", label: "Phone Call" },
   { value: "manual", label: "Manual Entry" },
+  { value: "sheet", label: "Google Sheet / Excel" },
   { value: "other", label: "Other" },
 ] as const;
 export type LeadSource = (typeof LEAD_SOURCES)[number]["value"];

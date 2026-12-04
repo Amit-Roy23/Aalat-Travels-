@@ -2,7 +2,7 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CalendarClock, Columns3, List, Plus, Search, Target, Trash2, X, MessageCircle } from "lucide-react";
+import { CalendarClock, Columns3, List, Plus, Search, Sheet, Target, Trash2, X, MessageCircle } from "lucide-react";
 import { api, qs, useApi } from "@/lib/client";
 import { cn, displayPhone, fmtDateTime, money, timeAgo, waLink } from "@/lib/format";
 import { LEAD_SOURCES, LEAD_STATUSES, sourceLabel, leadStatusMeta, languageName } from "@/lib/constants";
@@ -108,6 +108,13 @@ function LeadsInner() {
                 <Columns3 className="h-4 w-4" /> Board
               </button>
             </div>
+            {me.user.role === "admin" && (
+              <Link href="/leads/import">
+                <Button variant="outline" icon={<Sheet className="h-4 w-4" />}>
+                  Google Sheet / Import
+                </Button>
+              </Link>
+            )}
             <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>
               New lead
             </Button>
