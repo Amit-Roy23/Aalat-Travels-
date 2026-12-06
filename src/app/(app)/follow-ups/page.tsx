@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { CalendarCheck2, CalendarClock, CalendarPlus, Check, Mail, MessageCircle, MoreHorizontal, Phone, Sparkles, Trash2, Users, Pencil, AlarmClockPlus, RotateCcw } from "lucide-react";
 import { api, qs, useApi } from "@/lib/client";
@@ -20,7 +20,7 @@ type Item = FollowUpLike & {
   assignedTo?: { _id: string; name: string; color: string } | null;
 };
 type Res = { items: Item[]; total: number; page: number; pages: number; counts: Record<string, number> };
-type Bucket = "overdue" | "today" | "upcoming" | "completed";
+type Bucket = "overdue" | "today" | "tomorrow" | "upcoming" | "completed";
 
 const TYPE_ICON = { call: Phone, whatsapp: MessageCircle, email: Mail, meeting: Users } as Record<string, typeof Phone>;
 
@@ -29,6 +29,11 @@ export default function FollowUpsPage() {
   const team = useTeam();
   const { toast, confirm } = useUi();
   const [bucket, setBucket] = useState<Bucket>("today");
+  // open a tab from a link, e.g. a "tomorrow's follow-ups" notification
+  useEffect(() => {
+    const b = new URLSearchParams(window.location.search).get("bucket");
+    if (b && ["overdue", "today", "tomorrow", "upcoming", "completed"].includes(b)) setBucket(b as Bucket);
+  }, []);
   const [assignedTo, setAssignedTo] = useState("");
   const [type, setType] = useState("");
   const [page, setPage] = useState(1);
@@ -77,7 +82,8 @@ export default function FollowUpsPage() {
           items={[
             { value: "overdue", label: "Overdue", count: c?.overdue },
             { value: "today", label: "Today", count: c?.today },
-            { value: "upcoming", label: "Upcoming", count: c?.upcoming },
+            { value: "tomorrow", label: "Tomorrow", count: c?.tomorrow },
+            { value: "upcoming", label: "Later", count: c?.upcoming },
             { value: "completed", label: "Done", count: c?.completed },
           ]}
         />
@@ -116,7 +122,7 @@ export default function FollowUpsPage() {
         <div className="card">
           <EmptyState
             icon={<CalendarCheck2 className="h-6 w-6" />}
-            title={bucket === "overdue" ? "Nothing overdue 🎉" : bucket === "today" ? "No more follow-ups today" : bucket === "upcoming" ? "Nothing scheduled ahead" : "No completed follow-ups yet"}
+            title={bucket === "overdue" ? "Nothing overdue 🎉" : bucket === "today" ? "No more follow-ups today" : bucket === "tomorrow" ? "Nothing scheduled for tomorrow" : bucket === "upcoming" ? "Nothing scheduled later" : "No completed follow-ups yet"}
             description="Schedule follow-ups from a lead's page, or let the AI create them automatically from WhatsApp chats."
           />
         </div>

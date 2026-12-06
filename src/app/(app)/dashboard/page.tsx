@@ -8,9 +8,11 @@ import { Avatar, Button, Card, ErrorState, LeadStatusBadge, PageLoader, toneDot,
 import { KpiCard, Timeline, type ActivityItem } from "@/components/bits";
 import { BarList, TrendChart } from "@/components/charts";
 import { useMe } from "@/components/session";
+import { FollowUpAlertsPanel, type Alerts } from "@/components/followup-alerts";
 
 type Dash = {
   kpis: Record<string, number>;
+  alerts: Alerts;
   leadsByStatus: Record<string, number>;
   leadsBySource: { source: string; count: number; converted: number }[];
   trend: { date: string; leads: number; converted: number }[];
@@ -49,15 +51,16 @@ export default function DashboardPage() {
             {greeting()}, {me.user.name.split(" ")[0]} ✈️
           </h1>
         </div>
-        {(k.overdueFollowUps > 0 || k.todayFollowUps > 0) && (
+        {(k.overdueFollowUps > 0 || k.todayFollowUps > 0 || data.alerts.counts.tomorrow > 0) && (
           <Link href="/follow-ups" className="flex items-center gap-2 rounded-full bg-sun-soft px-3.5 py-2 text-[13px] font-semibold text-sun">
             <CalendarClock className="h-4 w-4" />
-            {k.overdueFollowUps > 0 && `${k.overdueFollowUps} overdue · `}
-            {k.todayFollowUps} due today
+            {[k.overdueFollowUps > 0 && `${k.overdueFollowUps} overdue`, `${k.todayFollowUps} due today`, data.alerts.counts.tomorrow > 0 && `${data.alerts.counts.tomorrow} tomorrow`].filter(Boolean).join(" · ")}
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         )}
       </div>
+
+      <FollowUpAlertsPanel alerts={data.alerts} showOwner={me.user.role === "admin"} onDone={complete} />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <KpiCard

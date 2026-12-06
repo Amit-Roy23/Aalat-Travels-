@@ -3,9 +3,11 @@ import { body, requireUser, route } from "@/lib/api";
 import { after } from "next/server";
 import { FollowUp, Notification } from "@/lib/models";
 import { syncDueSheets } from "@/lib/services/sheet-sync";
+import { ensureFollowUpNotifications } from "@/lib/services/followup-alerts";
 
 export const GET = route(async () => {
   const user = await requireUser();
+  await ensureFollowUpNotifications(user).catch((e) => console.error("follow-up alerts", e));
   const now = Date.now();
   const [items, unread, reminders] = await Promise.all([
     Notification.find({ user: user._id }).sort({ createdAt: -1 }).limit(30).lean(),

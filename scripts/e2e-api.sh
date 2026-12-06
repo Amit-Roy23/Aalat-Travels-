@@ -171,7 +171,11 @@ agent(){ curl -s -b $AG -H 'content-type: application/json' "$@"; }
 agentcode(){ curl -s -o /dev/null -w "%{http_code}" -b $AG -H 'content-type: application/json' "$@"; }
 check "agent check-in" $(agent -d '{"action":"in"}' $B/api/attendance/me | jq_ "d['record']['status']+'/'+str(bool(d['record']['inTime']))") present/True
 check "double check-in blocked" $(agentcode -d '{"action":"in"}' $B/api/attendance/me) 409
-check "agent check-out" $(agent -d '{"action":"out"}' $B/api/attendance/me | jq_ "bool(d['record']['outTime'])") True
+check "agent steps out (outing)" $(agent -d '{"action":"out","note":"Bank work"}' $B/api/attendance/me | jq_ "d['record']['punches'][-1]['kind']+'|'+d['record']['punches'][-1]['note'].replace(' ','_')") "out|Bank_work"
+check "double clock-out blocked" $(agentcode -d '{"action":"out"}' $B/api/attendance/me) 409
+check "back in after outing clears leaving time" $(agent -d '{"action":"in"}' $B/api/attendance/me | jq_ "str(len(d['record']['punches']))+'|'+str('outTime' in d['record'])") "3|False"
+check "first check-in time kept" $(agent $B/api/attendance/me | jq_ "d['record']['inTime']==d['record']['punches'][0]['at']") True
+check "agent check-out" $(agent -d '{"action":"out"}' $B/api/attendance/me | jq_ "bool(d['record']['outTime']) and len(d['record']['punches'])==4") True
 LF=$(date -d '+3 days' +%Y-%m-%d); LT=$(date -d '+9 days' +%Y-%m-%d)
 check "leave request (weekly offs skipped)" $(agent -d "{\"action\":\"leave\",\"from\":\"$LF\",\"to\":\"$LT\",\"leaveType\":\"casual\",\"note\":\"Family function\"}" $B/api/attendance/me | jq_ "d['days']") 6
 check "agent cannot open payroll" $(agentcode $B/api/payroll) 403
@@ -180,7 +184,16 @@ LIDS=$(req $B/api/attendance/leaves | jq_ "','.join(r['_id'] for r in d['items']
 check "admin approves leave" $(req -X PATCH -d "{\"ids\":[\"$(echo $LIDS | sed 's/,/","/g')\"],\"approval\":\"approved\"}" $B/api/attendance/leaves | jq_ "d['updated']") 6
 check "out-before-in rejected" $(code -X PUT -d "{\"staff\":\"$SID\",\"date\":\"$TODAY\",\"status\":\"present\",\"inTime\":\"18:00\",\"outTime\":\"10:00\"}" $B/api/attendance) 400
 check "future attendance rejected" $(code -X PUT -d "{\"staff\":\"$SID\",\"date\":\"$NEXT\",\"status\":\"present\"}" $B/api/attendance) 400
+TS=$(req $B/api/attendance/timesheet?month=$(TZ=Asia/Kolkata date +%Y-%m))
+check "timesheet: stamps & one outing" $(echo "$TS" | jq_ "[r for r in d['rows'] if r['staffId']=='$SID' and r['date']=='$(TZ=Asia/Kolkata date +%Y-%m-%d)'][0]['outings']") 1
+DRV=$(req -d '{"name":"E2E Driver","type":"driver","salaryType":"daily","salary":800}' $B/api/staff | jq_ "d['staff']['_id']")
+check "admin clocks in staff without login" $(req -d "{\"staff\":\"$DRV\",\"action\":\"in\"}" $B/api/attendance/punch | jq_ "d['record']['punches'][0]['source']+'|'+d['record']['status']") "admin|present"
+check "admin clock-in twice blocked" $(code -d "{\"staff\":\"$DRV\",\"action\":\"in\"}" $B/api/attendance/punch) 409
+check "admin clocks out" $(req -d "{\"staff\":\"$DRV\",\"action\":\"out\"}" $B/api/attendance/punch | jq_ "bool(d['record']['outTime'])") True
+req -X DELETE $B/api/staff/$DRV >/dev/null
+check "agent can't clock others" $(agentcode -d "{\"staff\":\"$SID\",\"action\":\"in\"}" $B/api/attendance/punch) 403
 check "late flagged (11:05 > 10:00+15m)" $(req -X PUT -d "{\"staff\":\"$SID\",\"date\":\"$TODAY\",\"status\":\"present\",\"inTime\":\"11:05\",\"outTime\":\"19:00\"}" $B/api/attendance | jq_ "d['record']['late']") True
+check "typed-in times marked as manual" $(req "$B/api/attendance?date=$TODAY" | jq_ "[r for r in d['records'] if r['staff']=='$SID'][0]['manual']") True
 LM=$(date -d "$(date +%Y-%m-01) -1 day" +%Y-%m)
 check "advance recorded" $(req -d '{"amount":5000,"date":"'$TODAY'","note":"Festival"}' $B/api/staff/$SID/advances | jq_ "d['advance']['amount']") 5000
 check "payroll generated for last month" $(req -d "{\"month\":\"$LM\"}" $B/api/payroll | jq_ "d['created']>0") True
@@ -338,6 +351,20 @@ fi
 echo "Agent permissions"
 cp $J $A; J=$(mktemp)
 check "agent login" $(code -d '{"email":"priya@demo.aalattravels.in","password":"Demo@1234"}' $B/api/auth/login) 200
+echo "Follow-up alerts"
+TMR=$(TZ=Asia/Kolkata date -d tomorrow +%Y-%m-%d)
+MYLEAD=$(req "$B/api/leads?limit=1" | jq_ "d['items'][0]['_id']")
+FUT=$(req -d "{\"title\":\"E2E call tomorrow\",\"type\":\"call\",\"dueAt\":\"${TMR}T11:00:00+05:30\",\"lead\":\"$MYLEAD\"}" $B/api/followups | jq_ "d['followUp']['_id']")
+check "tomorrow's follow-up on the dashboard" $(req $B/api/dashboard | jq_ "any(f['_id']=='$FUT' for f in d['alerts']['tomorrow'])") True
+check "Tomorrow tab lists it" $(req "$B/api/followups?bucket=tomorrow" | jq_ "any(f['_id']=='$FUT' for f in d['items'])") True
+check "tomorrow not counted as 'later'" $(req "$B/api/followups?bucket=upcoming" | jq_ "any(f['_id']=='$FUT' for f in d['items'])") False
+N1=$(req $B/api/notifications | jq_ "len([n for n in d['items'] if n['title'].startswith('📋')])")
+check "bell gets a daily follow-up summary" $(python3 -c "print($N1 >= 1)") True
+check "summary mentions tomorrow" $(req $B/api/notifications | jq_ "any('tomorrow' in n['title'] for n in d['items'] if n['title'].startswith('📋'))") True
+check "summary not repeated on the next check" $(req $B/api/notifications | jq_ "len([n for n in d['items'] if n['title'].startswith('📋')])") $N1
+if [ $(TZ=Asia/Kolkata date +%H) -ge 17 ]; then check "evening heads-up for tomorrow (after 5 PM)" $(req $B/api/notifications | jq_ "any(n['title'].startswith('⏰ Tomorrow') for n in d['items'])") True; fi
+check "agent's alerts only show own follow-ups" $(req $B/api/dashboard | jq_ "all((f.get('assignedTo') or {}).get('name')=='Priya Nair' for k in ['overdue','today','tomorrow'] for f in d['alerts'][k])") True
+req -X DELETE $B/api/followups/$FUT >/dev/null
 MINE=$(req "$B/api/leads?limit=100" | jq_ "len(set(str(l.get('assignedTo',{}).get('name')) for l in d['items']))")
 check "agent sees only own leads" $MINE 1
 OTHER=$(curl -s -b $A "$B/api/leads?limit=100" | python3 -c "import json,sys;d=json.load(sys.stdin);print(next(l['_id'] for l in d['items'] if l.get('assignedTo',{}).get('name')=='Arjun Das'))")

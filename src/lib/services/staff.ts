@@ -1,8 +1,10 @@
 // Attendance & payroll rules (all dates are India time; a day is identified by its "YYYY-MM-DD" key).
 import type { Types } from "mongoose";
-import { Payroll, SalaryAdvance, Staff } from "../models";
+import { Attendance, Payroll, SalaryAdvance, Staff } from "../models";
 import { APP_TZ, LEAVE_TYPES } from "../constants";
 import { round2 } from "../format";
+import { HttpError } from "../api";
+import { isClockedIn, punchesOf } from "../attendance";
 
 export function dateKey(d: Date = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: APP_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
@@ -157,4 +159,34 @@ export async function allocateAdvances(staffId: Types.ObjectId | string, amount:
     left = round2(left - take);
   }
   return { allocations, unallocated: left };
+}
+
+/**
+ * Records a clock stamp at the current server time. "in" = start of day or back from an outing;
+ * "out" = stepping out or leaving for the day. Only today's record can be clocked.
+ */
+export async function clockPunch(staffId: Types.ObjectId, kind: "in" | "out", o: { by: Types.ObjectId; source: "self" | "admin"; note?: string; officeStart: string; graceMinutes: number }) {
+  const today = dateKey();
+  const now = new Date();
+  const rec = await Attendance.findOne({ staff: staffId, date: today });
+  if (rec && rec.status === "leave" && rec.approval !== "rejected") throw new HttpError(409, "On leave today. Cancel the leave first.");
+  if (rec && ["absent", "holiday", "week_off"].includes(rec.status) && kind === "in" && !rec.punches?.length) rec.status = "present";
+  const punches = punchesOf(rec as never).map((p) => ({ kind: p.kind, at: new Date(p.at), source: p.source ?? (rec?.source === "admin" ? "admin" : "self"), by: p.by && typeof p.by === "object" ? (p.by as { _id: string })._id : p.by, note: p.note ?? "" }));
+  const inNow = isClockedIn({ punches: punches as never });
+  if (kind === "in" && inNow) throw new HttpError(409, "Already clocked in.");
+  if (kind === "out" && !inNow) throw new HttpError(409, punches.length ? "Already clocked out." : "Clock in first.");
+  punches.push({ kind, at: now, source: o.source, by: o.by as never, note: (o.note ?? "").slice(0, 120) });
+  const first = punches.find((p) => p.kind === "in")!;
+  const set: Record<string, unknown> = {
+    punches,
+    inTime: first.at,
+    late: isLate(first.at, today, o.officeStart, o.graceMinutes),
+    status: rec?.status === "half_day" ? "half_day" : "present",
+    leaveType: "",
+    approval: "approved",
+    manual: false,
+  };
+  if (!rec) set.source = o.source;
+  if (kind === "out") set.outTime = now;
+  return Attendance.findOneAndUpdate({ staff: staffId, date: today }, { $set: set, ...(kind === "in" ? { $unset: { outTime: 1 } } : {}) }, { upsert: true, returnDocument: "after" });
 }

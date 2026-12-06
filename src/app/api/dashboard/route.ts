@@ -4,6 +4,7 @@ import { leadScope } from "@/lib/services/leads";
 import { refreshOverdue } from "@/lib/services/invoices";
 import { addDays, round2, startOfTodayTZ } from "@/lib/format";
 import { APP_TZ } from "@/lib/constants";
+import { alertScope, followUpAlerts } from "@/lib/services/followup-alerts";
 
 export const GET = route(async () => {
   const user = await requireUser();
@@ -19,6 +20,7 @@ export const GET = route(async () => {
   const d30 = addDays(sod, -29);
   const d7 = addDays(now, -7);
 
+  const alertsP = followUpAlerts(alertScope(user), now);
   const [byStatus, bySource, trend, newThisMonth, newPrevMonth, overdue, today, pending, customers, invoiceAgg, monthPaid, upcoming, recentLeads, activity, aiReplies, activeChats, handoffs] = await Promise.all([
     Lead.aggregate([{ $match: scope }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
     Lead.aggregate([{ $match: scope }, { $group: { _id: "$source", n: { $sum: 1 }, converted: { $sum: { $cond: [{ $eq: ["$status", "converted"] }, 1, 0] } } } }, { $sort: { n: -1 } }]),
@@ -52,6 +54,7 @@ export const GET = route(async () => {
   }
   const inv = Object.fromEntries(invoiceAgg.map((i) => [i._id, i]));
   const sum = (k: "total" | "balance" | "paid") => round2(invoiceAgg.reduce((s, i) => s + (i[k] || 0), 0));
+  const alerts = await alertsP;
   return {
     kpis: {
       totalLeads: total,
@@ -81,6 +84,7 @@ export const GET = route(async () => {
     trend: days,
     invoices: Object.fromEntries(invoiceAgg.map((i) => [i._id, { count: i.n, balance: i.balance, total: i.total }])),
     upcoming,
+    alerts,
     recentLeads,
     activity,
   };

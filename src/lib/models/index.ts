@@ -256,9 +256,11 @@ const NotificationSchema = new Schema(
     body: { type: String, default: "" },
     link: { type: String, default: "" },
     read: { type: Boolean, default: false, index: true },
+    key: { type: String }, // set for alerts that must be sent only once (e.g. one follow-up digest per day)
   },
   { timestamps: { createdAt: true, updatedAt: false } },
 );
+NotificationSchema.index({ user: 1, key: 1 }, { unique: true, partialFilterExpression: { key: { $type: "string" } } });
 NotificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 60 }); // auto-clean after 60 days
 export const Notification = getModel("Notification", NotificationSchema);
 

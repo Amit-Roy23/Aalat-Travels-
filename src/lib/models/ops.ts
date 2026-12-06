@@ -259,8 +259,15 @@ const AttendanceSchema = new Schema(
     status: { type: String, enum: ATTENDANCE_STATUS_VALUES, required: true },
     leaveType: { type: String, enum: [...LEAVE_TYPE_VALUES, ""], default: "" },
     approval: { type: String, enum: ["approved", "pending", "rejected"], default: "approved" },
-    inTime: Date,
-    outTime: Date,
+    inTime: Date, // first clock-in of the day
+    outTime: Date, // leaving time (last clock-out, while the person is out)
+    // every clock stamp of the day: in, out for an outing, back in, out for the day…
+    punches: {
+      type: [new Schema({ kind: { type: String, enum: ["in", "out"], required: true }, at: { type: Date, required: true }, source: { type: String, enum: ["self", "admin"], default: "self" }, by: { type: ObjectId, ref: "User" }, note: { type: String, default: "" } }, { _id: false })],
+      default: [],
+    },
+    manual: { type: Boolean, default: false }, // times typed in by an admin rather than clocked
+    editedAt: Date,
     late: { type: Boolean, default: false },
     note: { type: String, default: "" },
     source: { type: String, enum: ["self", "admin"], default: "admin" },

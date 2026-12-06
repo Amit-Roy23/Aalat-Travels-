@@ -17,8 +17,10 @@ function bucketFilter(bucket: string): Record<string, any> {
       return { status: "pending", dueAt: { $lt: now } };
     case "today":
       return { status: "pending", dueAt: { $gte: now, $lt: eod } };
-    case "upcoming":
-      return { status: "pending", dueAt: { $gte: eod } };
+    case "tomorrow":
+      return { status: "pending", dueAt: { $gte: eod, $lt: addDays(eod, 1) } };
+    case "upcoming": // after tomorrow
+      return { status: "pending", dueAt: { $gte: addDays(eod, 1) } };
     case "completed":
       return { status: { $in: ["completed", "cancelled"] } };
     case "pending":
@@ -44,9 +46,9 @@ export const GET = route(async (req) => {
   const [items, total, ...counts] = await Promise.all([
     FollowUp.find(filter).sort(sort).skip(skip).limit(limit).populate("lead", "name phone status destination").populate("customer", "name phone").populate("assignedTo", "name color").lean(),
     FollowUp.countDocuments(filter),
-    ...["overdue", "today", "upcoming", "completed"].map((b) => FollowUp.countDocuments({ ...scope, ...bucketFilter(b) })),
+    ...["overdue", "today", "tomorrow", "upcoming", "completed"].map((b) => FollowUp.countDocuments({ ...scope, ...bucketFilter(b) })),
   ]);
-  return { items, total, page, pages: Math.max(1, Math.ceil(total / limit)), counts: { overdue: counts[0], today: counts[1], upcoming: counts[2], completed: counts[3] } };
+  return { items, total, page, pages: Math.max(1, Math.ceil(total / limit)), counts: { overdue: counts[0], today: counts[1], tomorrow: counts[2], upcoming: counts[3], completed: counts[4] } };
 });
 
 export const POST = route(async (req) => {
