@@ -31,6 +31,11 @@ const UserSchema = new Schema(
   },
   { timestamps: true },
 );
+// Failed sign-in counters (per account and per network address); documents expire by themselves.
+const LoginThrottleSchema = new Schema({ key: { type: String, required: true, unique: true }, fails: { type: Number, default: 0 }, lockedUntil: Date, expiresAt: { type: Date, required: true } });
+LoginThrottleSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+export const LoginThrottle = getModel("LoginThrottle", LoginThrottleSchema);
+
 export type UserDoc = InferSchemaType<typeof UserSchema> & { _id: Types.ObjectId };
 export const User = getModel("User", UserSchema);
 

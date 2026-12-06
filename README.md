@@ -56,6 +56,7 @@ https://your-app.vercel.app/api/health  → deployment check (env vars + databas
 |---|---|---|
 | `MONGODB_URI` | ✅ | MongoDB Atlas connection string |
 | `JWT_SECRET` | ✅ | Long random string, e.g. output of `openssl rand -hex 32` |
+| `CRON_SECRET` | ✅ | Long random string; protects the daily Google Sheet sync job |
 | `ANTHROPIC_API_KEY` | optional | Enables Claude AI replies (otherwise the built-in demo engine is used) |
 | `WHATSAPP_TOKEN` | optional | WhatsApp Cloud API permanent access token |
 | `WHATSAPP_PHONE_NUMBER_ID` | optional | From Meta → WhatsApp → API Setup |
@@ -65,7 +66,9 @@ https://your-app.vercel.app/api/health  → deployment check (env vars + databas
 | `META_VERIFY_TOKEN` | optional | Verify token for the Lead Ads webhook |
 
 4. **Deploy**, then open `https://YOUR-DOMAIN/api/health`. It should show `"db":"connected"` and `"JWT_SECRET":true`. If it doesn't, the response says which variable is missing; fix it in Vercel and redeploy.
-5. Open the site and complete the **first-time setup** (company name + admin account). Tick *Load demo data* to explore with sample data; you can remove it later from **Settings → Demo data**.
+5. Open the site and complete the **first-time setup** (company name + admin account). Leave *Load demo data* off on the live system.
+
+**Going live on your own domain, handover and the client's first-day guide:** see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 ### Connect WhatsApp (Meta Cloud API)
 1. In [Meta for Developers](https://developers.facebook.com/) create an app → add **WhatsApp** → add your business phone number.
@@ -100,7 +103,9 @@ Other scripts:
 npm run build && npm start         # production build
 npm run typecheck                  # TypeScript checks
 npx tsx scripts/test-engine.ts     # multilingual demo-AI conversation tests
-scripts/e2e-api.sh http://localhost:3000 admin@email password   # 47 business-logic API checks (needs demo data)
+scripts/e2e-api.sh http://localhost:3000 admin@email password   # 230+ business-logic API checks (needs demo data and DEMO_PASSWORD=Demo@1234)
+npx tsx scripts/test-sheets.ts / test-pricing.ts / test-bookings.ts / test-payroll.ts   # unit tests
+MONGODB_URI=… npx tsx scripts/reset-password.ts owner@example.com "New-Pass-123"      # emergency admin password reset
 ```
 
 ## Project structure

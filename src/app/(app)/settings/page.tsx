@@ -509,7 +509,7 @@ export default function SettingsPage() {
 
         {sec === "data" && isAdmin && (
           <Card title={<span className="flex items-center gap-2"><Database className="h-4 w-4" /> Demo data</span>}>
-            <p className="text-sm text-muted">Load a realistic set of leads, customers, invoices, follow-ups and multilingual WhatsApp conversations to explore the app or run a presentation. Demo team logins: <b className="text-ink">priya@demo.aalattravels.in</b> / <b className="text-ink">Demo@1234</b> (sales agent).</p>
+            <p className="text-sm text-muted">Load a realistic set of leads, customers, invoices, follow-ups and multilingual WhatsApp conversations to explore the app or run a presentation. Demo team members can&apos;t sign in on a live system. Remove demo data before you start using the CRM for real.</p>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button type="button" onClick={() => demo("seed")} loading={demoBusy === "seed"} icon={<Database className="h-4 w-4" />}>
                 Load fresh demo data
