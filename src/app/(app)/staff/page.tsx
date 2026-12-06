@@ -1,14 +1,16 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock, LogIn, LogOut, Plane, X } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock, Download, DoorOpen, History, LogIn, LogOut, Plane, X } from "lucide-react";
 import { api, qs, useApi } from "@/lib/client";
-import { cn, fmtDate, hhmmIST, hoursBetween, shiftDay, todayKeyIST } from "@/lib/format";
+import { cn, fmtDate, hhmmIST, shiftDay, todayKeyIST } from "@/lib/format";
+import { fmtMinutes, isClockedIn, outings, punchesOf, stampIST, workedMinutes, type Punch } from "@/lib/attendance";
+import { ClockTimeline } from "@/components/clock-timeline";
 import { ATTENDANCE_STATUSES, attendanceMeta, LEAVE_TYPES, leaveTypeLabel, staffTypeLabel } from "@/lib/constants";
 import { Avatar, Badge, Button, Card, EmptyState, ErrorState, Field, Modal, PageHeader, Skeleton, Tabs, toneBg, useUi } from "@/components/ui";
 import { StaffTabs } from "@/components/staff-tabs";
 import { useMe } from "@/components/session";
 
-type Rec = { _id: string; staff: string; date: string; status: string; leaveType?: string; approval?: string; inTime?: string; outTime?: string; late?: boolean; note?: string; source?: string };
+type Rec = { _id: string; staff: string; date: string; status: string; leaveType?: string; approval?: string; inTime?: string; outTime?: string; late?: boolean; note?: string; source?: string; punches?: Punch[]; manual?: boolean; editedAt?: string; updatedBy?: { name: string } | null };
 type StaffRow = { _id: string; name: string; type: string; designation?: string; phone?: string };
 
 export default function AttendancePage() {
@@ -30,17 +32,20 @@ function MyAttendance() {
   const { data, mutate } = useApi<{ staff: { _id: string; name: string } | null; today: string; record: Rec | null; leaves: Rec[] }>("/api/attendance/me");
   const [busy, setBusy] = useState("");
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [outing, setOuting] = useState(false);
   if (!data) return <Skeleton className="mb-5 h-28" />;
   if (!data.staff)
     return me.user.role === "admin" ? null : (
       <div className="card mb-5 p-5 text-sm text-muted">Your login isn&apos;t linked to a staff profile yet. Ask your admin to link it on Staff → Staff list.</div>
     );
   const r = data.record;
-  const act = async (action: "in" | "out") => {
-    setBusy(action);
+  const inNow = isClockedIn(r);
+  const stamps = punchesOf(r);
+  const act = async (action: "in" | "out", note = "") => {
+    setBusy(action + note);
     try {
-      await api("/api/attendance/me", { body: { action } });
-      toast(action === "in" ? "Checked in — have a great day!" : "Checked out. See you tomorrow!");
+      await api("/api/attendance/me", { body: { action, note } });
+      toast(action === "in" ? (stamps.length ? "Welcome back — clocked in" : "Checked in — have a great day!") : note ? "Stepped out — clock in again when you're back" : "Checked out. See you tomorrow!");
       mutate();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -48,37 +53,50 @@ function MyAttendance() {
       setBusy("");
     }
   };
-  const hours = hoursBetween(r?.inTime, r?.outTime);
+  const worked = workedMinutes(r);
   return (
     <div className="card mb-5 overflow-hidden">
-      <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-        <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-soft text-brand">
+      <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5">
+        <div className="flex items-start gap-3">
+          <span className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl", inNow ? "bg-leaf-soft text-leaf" : "bg-brand-soft text-brand")}>
             <Clock className="h-5 w-5" />
           </span>
-          <div>
+          <div className="min-w-0">
             <p className="font-display font-bold">My attendance · {fmtDate(data.today, { weekday: "long", day: "numeric", month: "short" })}</p>
             <p className="text-sm text-muted">
-              {!r ? "Not checked in yet" : r.status === "leave" ? `On leave (${leaveTypeLabel(r.leaveType ?? "")}${r.approval === "pending" ? ", awaiting approval" : ""})` : r.inTime ? `In ${hhmmIST(r.inTime)}${r.late ? " (late)" : ""}${r.outTime ? ` · Out ${hhmmIST(r.outTime)} · ${hours ?? 0} h` : ""}` : attendanceMeta(r.status).label}
+              {r?.status === "leave"
+                ? `On leave (${leaveTypeLabel(r.leaveType ?? "")}${r.approval === "pending" ? ", awaiting approval" : ""})`
+                : !stamps.length
+                  ? r
+                    ? attendanceMeta(r.status).label
+                    : "Not checked in yet"
+                  : `${inNow ? "In office now" : "Out of office"} · worked ${fmtMinutes(worked)}${r?.late ? " · late arrival" : ""}${outings(r) ? ` · ${outings(r)} outing${outings(r) > 1 ? "s" : ""}` : ""}`}
             </p>
+            <ClockTimeline rec={r} className="mt-2.5" />
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {!r?.inTime && r?.status !== "leave" && (
+        <div className="flex flex-wrap gap-2 sm:justify-end">
+          {r?.status !== "leave" && !inNow && (
             <Button onClick={() => act("in")} loading={busy === "in"} icon={<LogIn className="h-4 w-4" />}>
-              Check in
+              {stamps.length ? "Back in office" : "Check in"}
             </Button>
           )}
-          {r?.inTime && !r.outTime && (
-            <Button variant="outline" onClick={() => act("out")} loading={busy === "out"} icon={<LogOut className="h-4 w-4" />}>
-              Check out
-            </Button>
+          {inNow && (
+            <>
+              <Button variant="outline" onClick={() => setOuting(true)} icon={<DoorOpen className="h-4 w-4" />}>
+                Step out
+              </Button>
+              <Button variant="outline" onClick={() => act("out")} loading={busy === "out"} icon={<LogOut className="h-4 w-4" />}>
+                Check out for the day
+              </Button>
+            </>
           )}
           <Button variant="ghost" onClick={() => setLeaveOpen(true)} icon={<Plane className="h-4 w-4" />}>
             Apply for leave
           </Button>
         </div>
       </div>
+      <OutingModal open={outing} onClose={() => setOuting(false)} onGo={async (why) => (await act("out", why), setOuting(false))} busy={busy.startsWith("out")} />
       {!!data.leaves.length && (
         <div className="flex flex-wrap gap-1.5 border-t border-line px-4 py-2.5 text-xs sm:px-5">
           <span className="font-semibold text-muted">My leave this month:</span>
@@ -91,6 +109,26 @@ function MyAttendance() {
       )}
       <LeaveModal open={leaveOpen} onClose={() => setLeaveOpen(false)} onDone={() => mutate()} />
     </div>
+  );
+}
+
+function OutingModal({ open, onClose, onGo, busy }: { open: boolean; onClose: () => void; onGo: (why: string) => void; busy: boolean }) {
+  const [why, setWhy] = useState("");
+  useEffect(() => {
+    if (open) setWhy("");
+  }, [open]);
+  const quick = ["Bank / payment work", "Client meeting", "Hotel / vendor visit", "Lunch", "Personal"];
+  return (
+    <Modal open={open} onClose={onClose} size="sm" title="Step out of the office" description="Your time out isn't counted as worked. Tap “Back in office” when you return." footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={() => onGo(why.trim() || "Outing")} loading={busy} icon={<DoorOpen className="h-4 w-4" />}>Step out now</Button></>}>
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {quick.map((q) => (
+          <button key={q} type="button" onClick={() => setWhy(q)} className={cn("chip", why === q ? "bg-brand text-white" : "bg-surface-2 text-muted hover:text-ink")}>{q}</button>
+        ))}
+      </div>
+      <Field label="Reason">
+        <input className="input" value={why} maxLength={120} onChange={(e) => setWhy(e.target.value)} placeholder="e.g. Bank work" />
+      </Field>
+    </Modal>
   );
 }
 
@@ -264,9 +302,27 @@ function AttendanceRow({ staff, date, rec, officeStart, onSaved }: { staff: Staf
   const initial = useMemo(() => ({ status: rec?.status ?? "", leaveType: rec?.leaveType || "casual", inTime: hhmmIST(rec?.inTime), outTime: hhmmIST(rec?.outTime), note: rec?.note ?? "" }), [rec]);
   const [f, setF] = useState(initial);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setF(initial), [initial]);
+  const [editTimes, setEditTimes] = useState(false);
+  const [showLog, setShowLog] = useState(false);
+  useEffect(() => (setF(initial), setEditTimes(false)), [initial]);
   const dirty = JSON.stringify(f) !== JSON.stringify(initial);
   const timed = f.status === "present" || f.status === "half_day";
+  const stamps = punchesOf(rec);
+  const clocked = stamps.length > 0 && !rec?.manual; // real clock stamps, not typed-in times
+  const isToday = date === todayKeyIST();
+  const inNow = isClockedIn(rec);
+  const clock = async (action: "in" | "out") => {
+    setBusy(true);
+    try {
+      await api("/api/attendance/punch", { body: { staff: staff._id, action } });
+      toast(`${staff.name}: clocked ${action} at ${stampIST(new Date())}`);
+      onSaved();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
   const save = async () => {
     if (!f.status) return toast("Choose a status", "error");
     if (timed && f.inTime && f.outTime && f.outTime <= f.inTime) return toast("Out time must be after in time", "error");
@@ -281,9 +337,9 @@ function AttendanceRow({ staff, date, rec, officeStart, onSaved }: { staff: Staf
       setBusy(false);
     }
   };
-  const hours = rec?.inTime && rec?.outTime ? hoursBetween(rec.inTime, rec.outTime) : null;
+  const worked = stamps.length ? workedMinutes(rec, isToday ? new Date() : null) : null;
   return (
-    <div className="flex flex-col gap-2.5 px-4 py-3 lg:flex-row lg:items-center sm:px-5">
+    <div className="flex flex-col gap-2.5 px-4 py-3 lg:flex-row lg:flex-wrap lg:items-center sm:px-5">
       <div className="flex min-w-0 items-center gap-3 lg:w-56">
         <Avatar name={staff.name} color="#64748b" size={34} />
         <div className="min-w-0">
@@ -291,6 +347,7 @@ function AttendanceRow({ staff, date, rec, officeStart, onSaved }: { staff: Staf
           <p className="truncate text-xs text-muted">
             {staff.designation || staffTypeLabel(staff.type)}
             {rec?.source === "self" && " · self check-in"}
+            {rec?.manual && " · times entered by admin"}
           </p>
         </div>
       </div>
@@ -303,7 +360,27 @@ function AttendanceRow({ staff, date, rec, officeStart, onSaved }: { staff: Staf
             </option>
           ))}
         </select>
-        {timed && (
+        {timed && clocked && !editTimes && (
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+            <span>
+              In <b className="tabular-nums">{stampIST(stamps[0].at)}</b>
+            </span>
+            {!inNow && (
+              <span>
+                Out <b className="tabular-nums">{stampIST(stamps[stamps.length - 1].at)}</b>
+              </span>
+            )}
+            {inNow && <Badge tone="leaf">In office</Badge>}
+            {outings(rec) > 0 && <span className="text-muted">{outings(rec)} outing{outings(rec) > 1 ? "s" : ""}</span>}
+            <button type="button" onClick={() => setShowLog((v) => !v)} className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline">
+              <History className="h-3.5 w-3.5" /> {showLog ? "Hide" : "Time log"}
+            </button>
+            <button type="button" onClick={() => setEditTimes(true)} className="text-xs font-semibold text-muted hover:text-ink hover:underline">
+              Correct times
+            </button>
+          </span>
+        )}
+        {timed && (!clocked || editTimes) && (
           <>
             <label className="flex items-center gap-1 text-xs text-muted">
               In
@@ -325,7 +402,14 @@ function AttendanceRow({ staff, date, rec, officeStart, onSaved }: { staff: Staf
           </select>
         )}
         {rec?.late && <Badge tone="sun">Late</Badge>}
-        {hours !== null && <span className="text-xs font-semibold text-muted">{hours} h</span>}
+        {worked !== null && worked > 0 && <span className="text-xs font-semibold text-muted">{fmtMinutes(worked)} worked</span>}
+        {isToday && f.status !== "leave" && !dirty && (
+          inNow ? (
+            <Button size="sm" variant="outline" loading={busy} icon={<LogOut className="h-4 w-4" />} onClick={() => clock("out")}>Clock out now</Button>
+          ) : (
+            <Button size="sm" variant="outline" loading={busy} icon={<LogIn className="h-4 w-4" />} onClick={() => clock("in")}>{stamps.length ? "Back in now" : "Clock in now"}</Button>
+          )
+        )}
         {rec?.approval === "pending" && <Badge tone="sun">Awaiting approval</Badge>}
       </div>
       {dirty && (
@@ -338,6 +422,12 @@ function AttendanceRow({ staff, date, rec, officeStart, onSaved }: { staff: Staf
           </Button>
         </div>
       )}
+      {showLog && clocked && !editTimes && (
+        <div className="basis-full rounded-xl bg-surface-2/60 px-3 py-2.5 lg:ml-[14.75rem]">
+          <ClockTimeline rec={rec} />
+          {rec?.editedAt && rec.updatedBy && <p className="mt-1.5 text-[11px] text-muted">Last changed by {rec.updatedBy.name}</p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -347,12 +437,49 @@ function MonthView({ onPick }: { onPick: (date: string) => void }) {
   const { data } = useApi<{ days: string[]; staff: StaffRow[]; records: Rec[] }>(`/api/attendance${qs({ month })}`);
   const map = useMemo(() => new Map((data?.records ?? []).map((r) => [`${r.staff}|${r.date}`, r])), [data]);
   const today = todayKeyIST();
+  const { toast } = useUi();
+  const [dl, setDl] = useState(false);
+  // Excel-friendly timesheet: one row per person per day with exact clock stamps
+  const download = async () => {
+    setDl(true);
+    try {
+      type Row = { staff: string; date: string; status: string; leaveType: string; firstIn: string | null; lastOut: string | null; outings: number; workedMinutes: number; late: boolean; manual: boolean; missingOut: boolean; stamps: { kind: string; at: string; note: string; by: string }[] };
+      const r = await api<{ rows: Row[] }>(`/api/attendance/timesheet?month=${month}`);
+      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const head = ["Staff", "Date", "Day", "Status", "Checked in", "Checked out", "Outings", "Worked (h:mm)", "Late", "Entered by", "All clock stamps"];
+      const lines = r.rows.map((x) => [
+        x.staff,
+        x.date,
+        new Date(`${x.date}T12:00:00+05:30`).toLocaleDateString("en-IN", { weekday: "short", timeZone: "Asia/Kolkata" }),
+        x.status === "leave" ? `Leave (${leaveTypeLabel(x.leaveType)})` : attendanceMeta(x.status).label,
+        stampIST(x.firstIn),
+        x.missingOut ? "Not clocked out" : stampIST(x.lastOut),
+        x.outings || "",
+        x.workedMinutes ? `${Math.floor(x.workedMinutes / 60)}:${String(x.workedMinutes % 60).padStart(2, "0")}` : "",
+        x.late ? "Late" : "",
+        x.manual ? "Admin (typed)" : x.stamps.length ? "Clocked" : "",
+        x.stamps.map((p) => `${p.kind === "in" ? "IN" : "OUT"} ${stampIST(p.at)}${p.note && p.note !== "Entered by admin" ? ` (${p.note})` : ""}`).join(" | "),
+      ]);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob(["\ufeff" + [head, ...lines].map((l) => l.map(esc).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+      a.download = `timesheet-${month}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setDl(false);
+    }
+  };
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <CalendarDays className="h-4 w-4 text-muted" />
         <input className="input h-9 w-44" type="month" max={today.slice(0, 7)} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
-        <div className="ml-auto hidden flex-wrap gap-1.5 text-[11px] md:flex">
+        <Button size="sm" variant="outline" icon={<Download className="h-4 w-4" />} loading={dl} onClick={download}>
+          Timesheet
+        </Button>
+        <div className="ml-auto hidden flex-wrap gap-1.5 text-[11px] xl:flex">
           {ATTENDANCE_STATUSES.map((s) => (
             <span key={s.value} className={cn("chip", toneBg[s.tone])}>
               {s.short} = {s.label}

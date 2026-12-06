@@ -17,7 +17,7 @@ export const GET = route(async (req) => {
   }
   const date = sp.get("date") || dateKey();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, "Invalid date.");
-  const [staff, records] = await Promise.all([Staff.find({ active: true }).sort({ type: 1, name: 1 }).lean(), Attendance.find({ date }).lean()]);
+  const [staff, records] = await Promise.all([Staff.find({ active: true }).sort({ type: 1, name: 1 }).lean(), Attendance.find({ date }).populate("punches.by", "name").populate("updatedBy", "name").lean()]);
   const s = await getSettings();
   return { date, staff, records, policy: s.payroll };
 });
@@ -46,6 +46,10 @@ export const PUT = route(async (req) => {
         note: d.note,
         source: "admin",
         updatedBy: user._id,
+        // typed-in times replace the day's clock stamps and are marked as a manual entry
+        punches: [...(inTime ? [{ kind: "in", at: inTime, source: "admin", by: user._id, note: "Entered by admin" }] : []), ...(outTime ? [{ kind: "out", at: outTime, source: "admin", by: user._id, note: "Entered by admin" }] : [])],
+        manual: !!inTime,
+        editedAt: new Date(),
       },
     },
     { upsert: true, returnDocument: "after" },
