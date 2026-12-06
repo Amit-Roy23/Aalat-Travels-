@@ -15,6 +15,10 @@ export async function GET() {
     await dbConnect();
     return NextResponse.json({ ok: env.JWT_SECRET, db: "connected", env });
   } catch (e) {
-    return NextResponse.json({ ok: false, db: e instanceof Error ? e.message : "connection failed", env }, { status: 500 });
+    console.error("health: database", e);
+    const msg = e instanceof Error ? e.message : "";
+    // say what kind of problem it is, without exposing hosts or credentials
+    const hint = !env.MONGODB_URI ? "MONGODB_URI is not set" : /auth/i.test(msg) ? "database login failed — check the user and password in MONGODB_URI" : /ENOTFOUND|querySrv/i.test(msg) ? "database address not found — check MONGODB_URI" : /timed out|Server selection/i.test(msg) ? "database not reachable — allow 0.0.0.0/0 in Atlas Network Access" : "database connection failed";
+    return NextResponse.json({ ok: false, db: hint, env }, { status: 500 });
   }
 }

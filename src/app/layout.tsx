@@ -5,6 +5,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "Aalat Travels CRM", template: "%s · Aalat Travels" },
+  robots: { index: false, follow: false },
   description: "Lead management, customers, follow-ups, invoicing and AI-powered WhatsApp automation for Aalat Travels.",
   icons: { icon: "/brand/favicon-64.png", apple: "/brand/apple-icon.png" },
 };

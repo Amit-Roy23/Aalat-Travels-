@@ -9,7 +9,7 @@ import { AuthArt } from "../login/auth-art";
 
 export default function SetupPage() {
   const router = useRouter();
-  const [f, setF] = useState({ companyName: "Aalat Travels", name: "", email: "", password: "", demo: true });
+  const [f, setF] = useState({ companyName: "Aalat Travels", name: "", email: "", password: "", demo: false });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -55,8 +55,8 @@ export default function SetupPage() {
             <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-surface p-3.5">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--brand))]" checked={f.demo} onChange={(e) => setF({ ...f, demo: e.target.checked })} />
               <span className="text-sm">
-                <span className="font-semibold">Load demo data</span>
-                <span className="block text-muted">Sample leads, customers, invoices and multilingual WhatsApp chats. Remove anytime from Settings.</span>
+                <span className="font-semibold">Load demo data (for trying out only)</span>
+                <span className="block text-muted">Fills the CRM with sample leads, invoices and chats. Leave this off for your real business — you can load or remove demo data later in Settings.</span>
               </span>
             </label>
           </div>

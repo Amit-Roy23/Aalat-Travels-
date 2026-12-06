@@ -1,5 +1,6 @@
 // Demo data generator. Every record is flagged isDemo so it can be removed in one click.
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import { Activity, Conversation, Customer, FollowUp, Invoice, Lead, Message, Notification, User } from "./models";
 import { SCENARIOS } from "./demo-scenarios";
 import { computeTotals, deriveStatus, nextInvoiceNumber, shareToken } from "./services/invoices";
@@ -9,7 +10,8 @@ import { clearOpsDemo, seedOpsDemo } from "./seed-ops";
 import type { LeadSource, LeadStatus } from "./constants";
 
 export const DEMO_EMAIL_DOMAIN = "demo.aalattravels.in";
-export const DEMO_PASSWORD = "Demo@1234";
+/** Demo team logins only work when DEMO_PASSWORD is set (e.g. for presentations); on a live system they get an unknown random password. */
+export const DEMO_PASSWORD = process.env.DEMO_PASSWORD || "";
 
 function rng(seed: number) {
   let s = seed;
@@ -73,7 +75,7 @@ export async function seedDemo(adminId?: string) {
   const D = 24 * H;
 
   // ── team
-  const hash = await bcrypt.hash(DEMO_PASSWORD, 10);
+  const hash = await bcrypt.hash(DEMO_PASSWORD || crypto.randomBytes(24).toString("hex"), 10);
   const agents = await User.insertMany([
     { name: "Priya Nair", email: `priya@${DEMO_EMAIL_DOMAIN}`, phone: "919000000101", passwordHash: hash, role: "agent", color: "#E2725B" },
     { name: "Arjun Das", email: `arjun@${DEMO_EMAIL_DOMAIN}`, phone: "919000000102", passwordHash: hash, role: "agent", color: "#3B82F6" },

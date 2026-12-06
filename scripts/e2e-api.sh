@@ -12,6 +12,16 @@ jq_(){ python3 -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.argv[1]
 echo "Auth"
 check "wrong password rejected" $(code -d "{\"email\":\"$E\",\"password\":\"nope\"}" $B/api/auth/login) 401
 check "login" $(code -d "{\"email\":\"$E\",\"password\":\"$P\"}" $B/api/auth/login) 200
+echo "Security"
+LKE="lock$(date +%s%N | tail -c 7)@test.aalat"
+req -d "{\"name\":\"Lock Test\",\"email\":\"$LKE\",\"password\":\"Right@12345\",\"role\":\"agent\"}" $B/api/users >/dev/null
+for i in 1 2 3 4 5; do curl -s -o /dev/null -H 'content-type: application/json' -H "x-forwarded-for: 10.9.$RANDOM.1" -d "{\"email\":\"$LKE\",\"password\":\"wrong$i\"}" $B/api/auth/login; done
+check "account locked after 5 wrong passwords" $(curl -s -o /dev/null -w "%{http_code}" -H 'content-type: application/json' -H "x-forwarded-for: 10.8.0.1" -d "{\"email\":\"$LKE\",\"password\":\"Right@12345\"}" $B/api/auth/login) 429
+check "other accounts unaffected" $(code -d "{\"email\":\"$E\",\"password\":\"$P\"}" $B/api/auth/login) 200
+check "security headers sent" $(curl -sI $B/login | grep -ci "x-content-type-options: nosniff") 1
+check "search engines kept out" $(curl -s $B/robots.txt | grep -c "Disallow: /") 1
+check "setup can't run twice" $(code -d '{"companyName":"X","name":"Hacker","email":"h@x.in","password":"12345678"}' $B/api/setup) 409
+
 
 echo "Leads"
 PH="98$(shuf -i 10000000-99999999 -n1)"
