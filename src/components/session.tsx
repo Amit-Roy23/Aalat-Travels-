@@ -3,7 +3,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import { useApi } from "@/lib/client";
 
 export type Me = {
-  user: { id: string; name: string; email: string; role: "admin" | "agent" };
+  user: { id: string; name: string; email: string; userId: string; role: "admin" | "agent" };
   company: { name: string; tagline: string };
   integrations: { ai: "claude" | "demo"; whatsapp: boolean };
 };

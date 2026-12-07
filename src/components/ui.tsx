@@ -44,11 +44,21 @@ export function Field({ label, hint, error, children, className, required }: { l
   const autoId = useId();
   // Link the label to the first input / select / textarea inside, so clicking the label focuses it and screen readers announce it.
   let fieldId: string | undefined;
-  const kids = Children.map(children, (c) => {
-    if (fieldId || !isValidElement(c) || !(c.type === "input" || c.type === "select" || c.type === "textarea")) return c;
-    const el = c as ReactElement<{ id?: string; "aria-invalid"?: boolean }>;
+  const isControl = (c: unknown): c is ReactElement<{ id?: string; "aria-invalid"?: boolean }> => isValidElement(c) && (c.type === "input" || c.type === "select" || c.type === "textarea");
+  const link = (el: ReactElement<{ id?: string; "aria-invalid"?: boolean }>) => {
     fieldId = el.props.id ?? autoId;
     return cloneElement(el, { id: fieldId, ...(error ? { "aria-invalid": true } : {}) });
+  };
+  const kids = Children.map(children, (c) => {
+    if (fieldId || !isValidElement(c)) return c;
+    if (isControl(c)) return link(c);
+    // one wrapper level, e.g. an input with a show-password or "New PIN" button beside it
+    const w = c as ReactElement<{ children?: ReactNode }>;
+    if (typeof w.type === "string" && w.props.children) {
+      const inner = Children.map(w.props.children, (g) => (!fieldId && isControl(g) ? link(g) : g));
+      if (fieldId) return cloneElement(w, {}, inner);
+    }
+    return c;
   });
   return (
     <div className={className}>

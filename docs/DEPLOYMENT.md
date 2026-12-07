@@ -37,6 +37,7 @@ Project → **Settings → Environment Variables** (Production):
 | `MONGODB_URI` | the connection string from step 2 |
 | `JWT_SECRET` | 64 random characters — `openssl rand -hex 32` |
 | `CRON_SECRET` | another 64 random characters |
+| `SETUP_KEY` | the one-time key the client types to create the first admin — e.g. `openssl rand -hex 8` (16 characters, easy to read out). Required: without it setup stays locked. |
 | `ANTHROPIC_API_KEY` | optional — real AI replies |
 | `WHATSAPP_*`, `META_*` | optional — see README |
 
@@ -63,13 +64,23 @@ Everything in the CRM (share links, webhook addresses, the Google Sheet script) 
 
 ---
 
-## 5. Check the deployment
+## 5. Clear test data and hand over
 
-1. Open `https://crm.yourdomain.com/api/health` → must show `"ok":true`, `"db":"connected"` and **`"setup":"waiting"`**. If not, the message says what's wrong (missing variable, database login, network access).
-2. Open `https://crm.yourdomain.com` → it shows **Set up your workspace**.
+The first admin can only be created on an **empty** database, and only with the **setup key**.
 
-> **Seeing the Sign in screen instead of setup?** (`"setup":"done"` in the health check) The database already has accounts — usually from testing. Give the client a fresh, empty database: in Vercel change the database name inside `MONGODB_URI` (the part before `?`), e.g. `…mongodb.net/aalat_travels?…` → `…mongodb.net/aalat_live?…`, save, and **redeploy**. The health check then shows `"setup":"waiting"`. The old test data stays in the old database (delete it in Atlas → Browse Collections when you no longer need it).
-3. Do **not** do the setup yourself if the client should own the first admin account — send them the guide. (Or do it together on a call.)
+1. **Clear the database** (removes everything — test leads, invoices, logins). From the project folder on your computer:
+
+   ```bash
+   MONGODB_URI="…same value as in Vercel…" npx tsx scripts/wipe-database.ts
+   ```
+
+   It only lists what is there. To delete it, run it again with `--confirm <database name>` exactly as it tells you. (Alternative: Atlas → Browse Collections → drop the database.)
+2. Open `https://crm.yourdomain.com/api/health` → must show `"ok":true`, `"db":"connected"` and **`"setup":"waiting"`**. Any other message says what's wrong (missing variable, database login, network access).
+3. Send the client **the link + the setup key** (best by phone or a separate message, not in the same email as the link) and the first-day guide.
+4. The client opens the link → **Set up your workspace** → types the setup key, their name, a **User ID** and a password → their admin account is created.
+5. From then on the client adds everyone else under **Settings → Users & logins**: a User ID and a 6-digit PIN for each team member (admins use a password). The setup key is no longer used — once an admin exists, setup is closed for good. You may delete or change `SETUP_KEY` in Vercel afterwards.
+
+> If someone tries wrong setup keys, they are blocked for 15 minutes after 10 attempts.
 
 ---
 
@@ -92,10 +103,11 @@ Settings → *Lead capture & WhatsApp* in the CRM always shows the current addre
 
 - [ ] `/api/health` shows `ok: true`
 - [ ] Domain opens with the padlock (HTTPS)
-- [ ] First-time setup done **without** demo data (or demo data removed: Settings → Demo data → Remove)
+- [ ] Test data cleared (`scripts/wipe-database.ts`), health shows `"setup":"waiting"`
+- [ ] `SETUP_KEY` set in Vercel; the client created their own admin with it (no demo data)
 - [ ] Settings → Company: GST IN, logo, address, phones checked
 - [ ] Settings → Invoices: **start number** = next number of the paper invoice book, bank details, UPI ID / QR
-- [ ] Team members added; staff list and logins linked
+- [ ] Team members added in Settings → Users & logins (User ID + PIN); staff list linked to logins
 - [ ] A second admin account exists (so one admin can reset the other's password)
 - [ ] Test: one lead → invoice → print → share link opens on a phone
 - [ ] Atlas backups on (paid tier) — or a manual export schedule (below)
@@ -106,7 +118,7 @@ Settings → *Lead capture & WhatsApp* in the CRM always shows the current addre
 
 **Updates** — push to the branch connected to Vercel; it redeploys automatically. Data is not affected.
 
-**Forgotten password** — any admin can reset another user's password in **Team**. If the *only* admin is locked out:
+**Forgotten PIN / password** — any admin resets it in **Settings → Users & logins** (… → Reset PIN). If the *only* admin is locked out:
 
 ```bash
 MONGODB_URI="the same value as in Vercel" npx tsx scripts/reset-password.ts owner@example.com "New-Password-123"
@@ -122,4 +134,4 @@ mongodump --uri="the MONGODB_URI value" --out=backup-$(date +%F)
 
 Keep the folder somewhere safe; `mongorestore` puts it back.
 
-**Security built in** — passwords are hashed (bcrypt); sign-in locks for 15 minutes after 5 wrong passwords on an account (or 20 from one network); sessions are HTTP-only secure cookies (7 days); agents only see their own leads; secure HTTP headers are sent; search engines are told not to index the CRM; demo team logins cannot sign in on a live system.
+**Security built in** — passwords are hashed (bcrypt); sign-in locks for 15 minutes after 5 wrong passwords on an account (or 20 from one network); the first admin can only be created with the setup key; team members sign in with a User ID and a 6-digit PIN (no easy PINs like 123456), admins with a password; sessions are HTTP-only secure cookies (7 days); agents only see their own leads; secure HTTP headers are sent; search engines are told not to index the CRM; demo team logins cannot sign in on a live system.

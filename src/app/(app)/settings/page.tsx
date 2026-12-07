@@ -5,6 +5,7 @@ import { api, useApi } from "@/lib/client";
 import { cn } from "@/lib/format";
 import { Badge, Button, Card, ErrorState, Field, PageHeader, PageLoader, Tabs, useUi } from "@/components/ui";
 import { useMe } from "@/components/session";
+import { TeamManager } from "@/components/team-manager";
 import { usePayQr, type QrSettings } from "@/components/pay-qr";
 import { DEFAULT_CHILD_RULES, describeChildRules, type ChildRule } from "@/lib/pricing";
 
@@ -18,7 +19,7 @@ type S = {
 };
 type Res = { settings: S; integrations: { ai: string; whatsapp: boolean; whatsappAppSecret: boolean; whatsappVerifyToken: boolean; metaLeads: boolean; webhooks: { whatsapp: string; leads: string; metaLeads: string } } };
 
-type Section = "company" | "ai" | "integrations" | "billing" | "data";
+type Section = "company" | "users" | "ai" | "integrations" | "billing" | "data";
 
 export default function SettingsPage() {
   const me = useMe();
@@ -91,11 +92,13 @@ export default function SettingsPage() {
           { value: "ai", label: "AI & knowledge base" },
           { value: "integrations", label: "Lead capture & WhatsApp" },
           { value: "company", label: "Company" },
+          ...(isAdmin ? [{ value: "users" as Section, label: "Users & logins" }] : []),
           { value: "billing", label: "Invoices" },
           ...(isAdmin ? [{ value: "data" as Section, label: "Demo data" }] : []),
         ]}
       />
       <fieldset disabled={ro} className="min-w-0 space-y-4">
+        {sec === "users" && isAdmin && <TeamManager embedded />}
         {sec === "company" && (
           <Card title={<span className="flex items-center gap-2"><Building2 className="h-4 w-4" /> Company profile</span>}>
             <div className="grid gap-3.5 sm:grid-cols-2">

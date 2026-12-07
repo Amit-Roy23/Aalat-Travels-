@@ -21,9 +21,10 @@ function getModel<T>(name: string, schema: Schema<T>): Model<T> {
 const UserSchema = new Schema(
   {
     name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    userId: { type: String, lowercase: true, trim: true }, // login ID chosen by the admin, e.g. "priya"
+    email: { type: String, lowercase: true, trim: true }, // optional; can also be used to sign in
     phone: { type: String, default: "" },
-    passwordHash: { type: String, required: true, select: false },
+    passwordHash: { type: String, required: true, select: false }, // password, or a 6-digit PIN for team members
     role: { type: String, enum: ["admin", "agent"], default: "agent" },
     active: { type: Boolean, default: true },
     color: { type: String, default: "#0E9F8E" },
@@ -35,6 +36,9 @@ const UserSchema = new Schema(
 const LoginThrottleSchema = new Schema({ key: { type: String, required: true, unique: true }, fails: { type: Number, default: 0 }, lockedUntil: Date, expiresAt: { type: Date, required: true } });
 LoginThrottleSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 export const LoginThrottle = getModel("LoginThrottle", LoginThrottleSchema);
+
+UserSchema.index({ userId: 1 }, { unique: true, name: "userId_unique", partialFilterExpression: { userId: { $type: "string" } } });
+UserSchema.index({ email: 1 }, { unique: true, name: "email_unique_when_set", partialFilterExpression: { email: { $type: "string" } } });
 
 export type UserDoc = InferSchemaType<typeof UserSchema> & { _id: Types.ObjectId };
 export const User = getModel("User", UserSchema);

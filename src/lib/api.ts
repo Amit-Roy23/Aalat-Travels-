@@ -13,7 +13,7 @@ export class HttpError extends Error {
   }
 }
 
-export type AuthUser = { id: string; _id: mongoose.Types.ObjectId; name: string; email: string; role: "admin" | "agent" };
+export type AuthUser = { id: string; _id: mongoose.Types.ObjectId; name: string; email: string; userId: string; role: "admin" | "agent" };
 
 export async function currentUser(): Promise<AuthUser | null> {
   const store = await cookies();
@@ -22,7 +22,7 @@ export async function currentUser(): Promise<AuthUser | null> {
   await dbConnect();
   const u = await User.findById(session.sub).lean();
   if (!u || !u.active) return null;
-  return { id: String(u._id), _id: u._id as mongoose.Types.ObjectId, name: u.name, email: u.email, role: u.role as AuthUser["role"] };
+  return { id: String(u._id), _id: u._id as mongoose.Types.ObjectId, name: u.name, email: u.email ?? "", userId: u.userId ?? "", role: u.role as AuthUser["role"] };
 }
 
 export async function requireUser(role?: "admin"): Promise<AuthUser> {

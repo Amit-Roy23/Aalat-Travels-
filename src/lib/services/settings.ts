@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { Settings } from "../models";
+import { Settings, User } from "../models";
 import { DEFAULT_KNOWLEDGE } from "../ai/knowledge-defaults";
 import { DEFAULT_PARTNER_LOGOS, PARTNER_DEFAULTS_VERSION } from "../invoice-defaults";
 import { COMPANY_CONTACT, OLD_DEFAULT_ADDRESS } from "../company-defaults";
@@ -18,6 +18,7 @@ export async function getSettings() {
   }
   await upgradePartnerLogos(s);
   await upgradeCompanyContact(s);
+  await upgradeUserLogins(s);
   return s;
 }
 
@@ -63,6 +64,31 @@ export async function upgradeCompanyContact(s: { upgrades?: string[] | null; com
   if (!c.address || c.address === OLD_DEFAULT_ADDRESS) s.set("company.address", COMPANY_CONTACT.address);
   if (!c.email) s.set("company.email", COMPANY_CONTACT.email);
   if (!c.website) s.set("company.website", COMPANY_CONTACT.website);
+  s.set("upgrades", [...(s.upgrades ?? []), KEY]);
+  await s.save();
+}
+
+/**
+ * Once: logins move from "email only" to a User ID (email optional). Existing users get a User ID made
+ * from their email (e.g. priya@… → "priya"), and the old rule "every user must have a unique email" is removed.
+ */
+export async function upgradeUserLogins(s: { upgrades?: string[] | null; set(path: string, value: unknown): unknown; save(): Promise<unknown> }) {
+  const KEY = "user-logins-2026-12";
+  if (s.upgrades?.includes(KEY)) return;
+  try {
+    const idx = await User.collection.indexes();
+    if (idx.some((i) => i.name === "email_1")) await User.collection.dropIndex("email_1");
+  } catch {
+    /* collection may not exist yet */
+  }
+  await User.syncIndexes().catch(() => undefined);
+  const users = await User.find({ $or: [{ userId: { $exists: false } }, { userId: null }, { userId: "" }] }, { email: 1 }).lean();
+  for (const u of users) {
+    const base = (String(u.email ?? "").split("@")[0] || "user").toLowerCase().replace(/[^a-z0-9._-]/g, "").replace(/^[._-]+/, "").slice(0, 24).padEnd(3, "0");
+    let id = base;
+    for (let n = 2; await User.exists({ userId: id, _id: { $ne: u._id } }); n++) id = `${base}${n}`;
+    await User.updateOne({ _id: u._id }, { userId: id });
+  }
   s.set("upgrades", [...(s.upgrades ?? []), KEY]);
   await s.save();
 }
