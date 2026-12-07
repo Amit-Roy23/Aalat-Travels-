@@ -65,8 +65,10 @@ Everything in the CRM (share links, webhook addresses, the Google Sheet script) 
 
 ## 5. Check the deployment
 
-1. Open `https://crm.yourdomain.com/api/health` → must show `"ok":true` and `"db":"connected"`. If not, the message says what's wrong (missing variable, database login, network access).
-2. Open `https://crm.yourdomain.com` → it shows **Set up your workspace** on an empty database.
+1. Open `https://crm.yourdomain.com/api/health` → must show `"ok":true`, `"db":"connected"` and **`"setup":"waiting"`**. If not, the message says what's wrong (missing variable, database login, network access).
+2. Open `https://crm.yourdomain.com` → it shows **Set up your workspace**.
+
+> **Seeing the Sign in screen instead of setup?** (`"setup":"done"` in the health check) The database already has accounts — usually from testing. Give the client a fresh, empty database: in Vercel change the database name inside `MONGODB_URI` (the part before `?`), e.g. `…mongodb.net/aalat_travels?…` → `…mongodb.net/aalat_live?…`, save, and **redeploy**. The health check then shows `"setup":"waiting"`. The old test data stays in the old database (delete it in Atlas → Browse Collections when you no longer need it).
 3. Do **not** do the setup yourself if the client should own the first admin account — send them the guide. (Or do it together on a call.)
 
 ---

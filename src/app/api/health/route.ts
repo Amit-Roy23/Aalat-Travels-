@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { dbConnect } from "@/lib/db";
+import { User } from "@/lib/models";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,9 @@ export async function GET() {
   };
   try {
     await dbConnect();
-    return NextResponse.json({ ok: env.JWT_SECRET, db: "connected", env });
+    // "waiting": the database has no accounts yet, so opening the site shows "Set up your workspace"
+    const setup = (await User.estimatedDocumentCount()) > 0 ? "done" : "waiting";
+    return NextResponse.json({ ok: env.JWT_SECRET, db: "connected", setup, env });
   } catch (e) {
     console.error("health: database", e);
     const msg = e instanceof Error ? e.message : "";
