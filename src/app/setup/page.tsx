@@ -36,16 +36,16 @@ export default function SetupPage() {
     }
   };
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
+    <div className="grid min-h-dvh lg:h-dvh lg:grid-cols-[1.05fr_1fr] lg:overflow-hidden">
       <AuthArt />
-      <div className="flex items-center justify-center px-5 py-12">
-        <form onSubmit={submit} className="w-full max-w-sm">
+      <div className="scrollbar-thin flex px-5 py-10 lg:h-dvh lg:overflow-y-auto lg:py-8">
+        <form onSubmit={submit} className="m-auto w-full max-w-md">
           <LogoSeal className="mx-auto mb-6 h-24 w-24 shadow-card lg:hidden" />
           <span className="chip bg-brand-soft text-brand-ink">First-time setup</span>
           <h1 className="mt-3 font-display text-3xl font-extrabold tracking-tight">Create your admin account</h1>
           <p className="mt-1.5 text-sm text-muted">This runs once. You can add your sales team afterwards.</p>
           {err && <div className="mt-5 rounded-xl bg-coral-soft px-3.5 py-2.5 text-sm font-medium text-coral">{err}</div>}
-          <div className="mt-6 space-y-4">
+          <div className="mt-5 space-y-3.5">
             {keyRequired && (
               <Field label="Setup key" hint="From your developer. It's needed once, to create the first admin.">
                 <input className="input h-11 font-mono" type="password" value={f.setupKey} onChange={(e) => setF({ ...f, setupKey: e.target.value })} required autoFocus autoComplete="off" />
@@ -55,12 +55,14 @@ export default function SetupPage() {
             <Field label="Company name">
               <input className="input h-11" value={f.companyName} onChange={(e) => setF({ ...f, companyName: e.target.value })} required />
             </Field>
-            <Field label="Your name">
-              <input className="input h-11" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value, userId: idTouched ? f.userId : (e.target.value.trim().split(/\s+/)[0] ?? "").toLowerCase().replace(/[^a-z0-9._-]/g, "") })} required autoFocus={!keyRequired} />
-            </Field>
-            <Field label="Your User ID (to sign in)" hint="Letters and numbers, e.g. souvik or admin">
-              <input className="input h-11 font-mono" value={f.userId} onChange={(e) => (setIdTouched(true), setF({ ...f, userId: e.target.value.toLowerCase().replace(/\s/g, "") }))} required autoCapitalize="none" spellCheck={false} autoComplete="username" />
-            </Field>
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <Field label="Your name">
+                <input className="input h-11" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value, userId: idTouched ? f.userId : (e.target.value.trim().split(/\s+/)[0] ?? "").toLowerCase().replace(/[^a-z0-9._-]/g, "") })} required autoFocus={!keyRequired} />
+              </Field>
+              <Field label="Your User ID (to sign in)" hint="e.g. souvik or admin">
+                <input className="input h-11 font-mono" value={f.userId} onChange={(e) => (setIdTouched(true), setF({ ...f, userId: e.target.value.toLowerCase().replace(/\s/g, "") }))} required autoCapitalize="none" spellCheck={false} autoComplete="username" />
+              </Field>
+            </div>
             <Field label="Email (optional)" hint="You can also sign in with it">
               <input className="input h-11" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
             </Field>
@@ -75,7 +77,7 @@ export default function SetupPage() {
               </span>
             </label>
           </div>
-          <Button type="submit" size="lg" className="mt-6 w-full" loading={busy} icon={<Rocket className="h-4 w-4" />}>
+          <Button type="submit" size="lg" className="mt-5 w-full" loading={busy} icon={<Rocket className="h-4 w-4" />}>
             Launch workspace
           </Button>
         </form>

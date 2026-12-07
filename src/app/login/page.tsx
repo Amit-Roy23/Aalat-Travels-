@@ -37,7 +37,7 @@ function LoginForm() {
   };
 
   return (
-    <form onSubmit={submit} className="w-full max-w-sm">
+    <form onSubmit={submit} className="m-auto w-full max-w-sm">
       <div className="mb-8 flex flex-col items-center lg:hidden">
         <LogoSeal className="h-28 w-28 shadow-card" />
       </div>
@@ -67,9 +67,9 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
+    <div className="grid min-h-dvh lg:h-dvh lg:grid-cols-[1.05fr_1fr] lg:overflow-hidden">
       <AuthArt />
-      <div className="flex items-center justify-center px-5 py-12">
+      <div className="scrollbar-thin flex px-5 py-10 lg:h-dvh lg:overflow-y-auto lg:py-8">
         <Suspense>
           <LoginForm />
         </Suspense>
