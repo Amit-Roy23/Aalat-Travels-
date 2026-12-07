@@ -14,13 +14,34 @@ check "wrong password rejected" $(code -d "{\"email\":\"$E\",\"password\":\"nope
 check "login" $(code -d "{\"email\":\"$E\",\"password\":\"$P\"}" $B/api/auth/login) 200
 echo "Security"
 LKE="lock$(date +%s%N | tail -c 7)@test.aalat"
-req -d "{\"name\":\"Lock Test\",\"email\":\"$LKE\",\"password\":\"Right@12345\",\"role\":\"agent\"}" $B/api/users >/dev/null
+req -d "{\"name\":\"Lock Test\",\"userId\":\"${LKE%%@*}\",\"email\":\"$LKE\",\"password\":\"Right@12345\",\"role\":\"agent\"}" $B/api/users >/dev/null
 for i in 1 2 3 4 5; do curl -s -o /dev/null -H 'content-type: application/json' -H "x-forwarded-for: 10.9.$RANDOM.1" -d "{\"email\":\"$LKE\",\"password\":\"wrong$i\"}" $B/api/auth/login; done
 check "account locked after 5 wrong passwords" $(curl -s -o /dev/null -w "%{http_code}" -H 'content-type: application/json' -H "x-forwarded-for: 10.8.0.1" -d "{\"email\":\"$LKE\",\"password\":\"Right@12345\"}" $B/api/auth/login) 429
 check "other accounts unaffected" $(code -d "{\"email\":\"$E\",\"password\":\"$P\"}" $B/api/auth/login) 200
 check "security headers sent" $(curl -sI $B/login | grep -ci "x-content-type-options: nosniff") 1
 check "search engines kept out" $(curl -s $B/robots.txt | grep -c "Disallow: /") 1
-check "setup can't run twice" $(code -d '{"companyName":"X","name":"Hacker","email":"h@x.in","password":"12345678"}' $B/api/setup) 409
+echo "Logins: User ID + PIN"
+UID1="pin$(date +%s%N | tail -c 7)"
+check "user needs a User ID" $(code -d '{"name":"No Id","password":"482913"}' $B/api/users) 400
+check "easy PIN refused" $(code -d "{\"name\":\"Pin User\",\"userId\":\"$UID1\",\"password\":\"123456\"}" $B/api/users) 400
+check "admin can't have a PIN" $(code -d "{\"name\":\"Pin Admin\",\"userId\":\"${UID1}a\",\"role\":\"admin\",\"password\":\"482913\"}" $B/api/users) 400
+PU=$(req -d "{\"name\":\"Pin User\",\"userId\":\"$UID1\",\"password\":\"482913\"}" $B/api/users | jq_ "d['user']['_id']")
+check "user created without email" $([ -n "$PU" ] && echo ok) ok
+check "User ID must be unique" $(code -d "{\"name\":\"Pin Twin\",\"userId\":\"$UID1\",\"password\":\"583914\"}" $B/api/users) 409
+PJ=$(mktemp)
+check "sign in with User ID + PIN" $(curl -s -o /dev/null -w "%{http_code}" -c $PJ -H 'content-type: application/json' -d "{\"login\":\"${UID1^^}\",\"password\":\"482913\"}" $B/api/auth/login) 200
+check "signed-in user knows their User ID" $(curl -s -b $PJ $B/api/auth/me | jq_ "d['user']['userId']") $UID1
+check "PIN user is a sales agent (no admin pages)" $(curl -s -o /dev/null -w "%{http_code}" -b $PJ $B/api/lead-sheets) 403
+check "making them admin needs a password" $(code -X PATCH -d '{"role":"admin"}' $B/api/users/$PU) 400
+check "admin resets the PIN" $(code -X PATCH -d '{"password":"715206"}' $B/api/users/$PU) 200
+check "user changes own PIN" $(curl -s -o /dev/null -w "%{http_code}" -b $PJ -H 'content-type: application/json' -X PATCH -d '{"currentPassword":"715206","password":"860413"}' $B/api/users/$PU) 200
+check "wrong current PIN refused" $(curl -s -o /dev/null -w "%{http_code}" -b $PJ -H 'content-type: application/json' -X PATCH -d '{"currentPassword":"000000","password":"960513"}' $B/api/users/$PU) 400
+check "old PIN stops working" $(curl -s -o /dev/null -w "%{http_code}" -H 'content-type: application/json' -d "{\"login\":\"$UID1\",\"password\":\"715206\"}" $B/api/auth/login) 401
+check "new PIN works" $(curl -s -o /dev/null -w "%{http_code}" -H 'content-type: application/json' -d "{\"login\":\"$UID1\",\"password\":\"860413\"}" $B/api/auth/login) 200
+check "User ID can be changed" $(req -X PATCH -d "{\"userId\":\"${UID1}x\"}" $B/api/users/$PU | jq_ "d['user']['userId']") ${UID1}x
+check "agent can't change their own User ID" $(curl -s -o /dev/null -w "%{http_code}" -b $PJ -H 'content-type: application/json' -X PATCH -d '{"userId":"boss"}' $B/api/users/$PU) 403
+req -X DELETE $B/api/users/$PU >/dev/null
+check "setup can't run twice" $(code -d '{"setupKey":"x","companyName":"X","name":"Hacker","userId":"hacker","password":"12345678"}' $B/api/setup) 409
 
 
 echo "Leads"
@@ -172,7 +193,7 @@ check "sandbox reset" $(code -X DELETE "$B/api/ai/simulate?phone=$SP") 200
 
 echo "Staff, attendance & payroll"
 SEMAIL="staff$(date +%s%N | tail -c 7)@test.aalat"
-PRIYA=$(req -d "{\"name\":\"Test Staff\",\"email\":\"$SEMAIL\",\"password\":\"Staff@1234\",\"role\":\"agent\"}" $B/api/users | jq_ "d['user']['_id']")
+PRIYA=$(req -d "{\"name\":\"Test Staff\",\"userId\":\"${SEMAIL%%@*}\",\"email\":\"$SEMAIL\",\"password\":\"Staff@1234\",\"role\":\"agent\"}" $B/api/users | jq_ "d['user']['_id']")
 SID=$(req -d "{\"name\":\"Test Staff\",\"type\":\"office\",\"salaryType\":\"monthly\",\"salary\":26000,\"user\":\"$PRIYA\",\"joinDate\":\"2025-01-01\"}" $B/api/staff | jq_ "d['staff']['_id']")
 check "staff created + linked to login" $([ -n "$SID" ] && echo ok) ok
 check "same login can't be linked twice" $(code -d "{\"name\":\"Dup\",\"user\":\"$PRIYA\"}" $B/api/staff) 409

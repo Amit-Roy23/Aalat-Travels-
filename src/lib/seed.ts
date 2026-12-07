@@ -77,8 +77,8 @@ export async function seedDemo(adminId?: string) {
   // ── team
   const hash = await bcrypt.hash(DEMO_PASSWORD || crypto.randomBytes(24).toString("hex"), 10);
   const agents = await User.insertMany([
-    { name: "Priya Nair", email: `priya@${DEMO_EMAIL_DOMAIN}`, phone: "919000000101", passwordHash: hash, role: "agent", color: "#E2725B" },
-    { name: "Arjun Das", email: `arjun@${DEMO_EMAIL_DOMAIN}`, phone: "919000000102", passwordHash: hash, role: "agent", color: "#3B82F6" },
+    { name: "Priya Nair", userId: "demo.priya", email: `priya@${DEMO_EMAIL_DOMAIN}`, phone: "919000000101", passwordHash: hash, role: "agent", color: "#E2725B" },
+    { name: "Arjun Das", userId: "demo.arjun", email: `arjun@${DEMO_EMAIL_DOMAIN}`, phone: "919000000102", passwordHash: hash, role: "agent", color: "#3B82F6" },
   ]);
   const admin = adminId ? await User.findById(adminId) : await User.findOne({ role: "admin" }).sort({ createdAt: 1 });
   const team = [...agents.map((a) => a._id), ...(admin ? [admin._id] : [])];

@@ -27,7 +27,7 @@ function LoginForm() {
     setErr("");
     setBusy(true);
     try {
-      await api("/api/auth/login", { body: { email, password } });
+      await api("/api/auth/login", { body: { login: email, password } });
       const next = sp.get("next");
       window.location.href = next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
     } catch (e) {
@@ -45,13 +45,13 @@ function LoginForm() {
       <p className="mt-1.5 text-sm text-muted">Sign in to manage leads, chats and bookings.</p>
       {err && <div className="mt-5 rounded-xl bg-coral-soft px-3.5 py-2.5 text-sm font-medium text-coral">{err}</div>}
       <div className="mt-6 space-y-4">
-        <Field label="Email">
-          <input className="input h-11" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus placeholder="you@aalattravels.com" />
+        <Field label="User ID or email">
+          <input className="input h-11" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus placeholder="e.g. priya" />
         </Field>
-        <Field label="Password">
+        <Field label="PIN or password">
           <div className="relative">
             <input className="input h-11 pr-11" type={show ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-            <button type="button" onClick={() => setShow(!show)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-muted hover:text-ink" aria-label="Show password">
+            <button type="button" onClick={() => setShow(!show)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-muted hover:text-ink" aria-label="Show PIN or password">
               {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
@@ -60,7 +60,7 @@ function LoginForm() {
       <Button type="submit" size="lg" className="mt-6 w-full" loading={busy}>
         Sign in <ArrowRight className="h-4 w-4" />
       </Button>
-      <p className="mt-6 text-center text-xs text-muted">Forgot your password? Ask your admin to reset it from the Team page.</p>
+      <p className="mt-6 text-center text-xs text-muted">Forgot your PIN or password? Ask your admin — Settings → Users &amp; logins.</p>
     </form>
   );
 }

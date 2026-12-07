@@ -32,6 +32,7 @@ import { Avatar, Button, LeadStatusBadge, Menu, MenuItem, Modal, Field, useUi, I
 import { Logo, LogoMark } from "./logo";
 import { ThemeToggle } from "./theme-toggle";
 import { useMe } from "./session";
+import { secretProblem } from "@/lib/credentials";
 import { LeadFormModal, FollowUpFormModal } from "./forms";
 
 const NAV = [
@@ -242,10 +243,10 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
               <>
                 <div className="px-3 pb-2 pt-1.5">
                   <p className="text-sm font-bold">{me.user.name}</p>
-                  <p className="text-xs text-muted">{me.user.email}</p>
+                  <p className="text-xs text-muted">{me.user.userId ? `User ID: ${me.user.userId}` : me.user.email}</p>
                 </div>
                 <MenuItem icon={<KeyRound className="h-4 w-4" />} onClick={() => (close(), setPwd(true))}>
-                  Change password
+                  {me.user.role === "agent" ? "Change PIN / password" : "Change password"}
                 </MenuItem>
                 <div className="sm:hidden">
                   <MenuItem icon={<CircleUserRound className="h-4 w-4" />}>
@@ -282,16 +283,19 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
 function PasswordModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const me = useMe();
   const { toast } = useUi();
+  const agent = me.user.role === "agent";
   const [cur, setCur] = useState("");
   const [next, setNext] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const problem = next ? secretProblem(next, agent ? "agent" : "admin") : "";
   const save = async () => {
     setErr("");
+    if (problem) return setErr(problem);
     setBusy(true);
     try {
       await api(`/api/users/${me.user.id}`, { method: "PATCH", body: { currentPassword: cur, password: next } });
-      toast("Password updated");
+      toast(agent && /^\d{6}$/.test(next) ? "PIN updated" : "Password updated");
       setCur("");
       setNext("");
       onClose();
@@ -302,13 +306,13 @@ function PasswordModal({ open, onClose }: { open: boolean; onClose: () => void }
     }
   };
   return (
-    <Modal open={open} onClose={onClose} title="Change password" size="sm" footer={<Button onClick={save} loading={busy} disabled={!cur || next.length < 8}>Update password</Button>}>
+    <Modal open={open} onClose={onClose} title={agent ? "Change PIN / password" : "Change password"} size="sm" footer={<Button onClick={save} loading={busy} disabled={!cur || !next}>Update</Button>}>
       <div className="space-y-3">
-        <Field label="Current password">
+        <Field label={agent ? "Current PIN or password" : "Current password"}>
           <input type="password" className="input" value={cur} onChange={(e) => setCur(e.target.value)} autoComplete="current-password" />
         </Field>
-        <Field label="New password" hint="At least 8 characters" error={err}>
-          <input type="password" className="input" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" />
+        <Field label={agent ? "New PIN or password" : "New password"} hint={agent ? "A 6-digit PIN, or a password of at least 8 characters" : "At least 8 characters"} error={err}>
+          <input type="password" className="input" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" inputMode={agent && /^\d*$/.test(next) ? "numeric" : "text"} />
         </Field>
       </div>
     </Modal>
