@@ -5,6 +5,9 @@ import { FollowUp, Notification } from "@/lib/models";
 import { syncDueSheets } from "@/lib/services/sheet-sync";
 import { ensureFollowUpNotifications } from "@/lib/services/followup-alerts";
 
+// background sheet checks run after the response; give them time to finish
+export const maxDuration = 60;
+
 export const GET = route(async () => {
   const user = await requireUser();
   await ensureFollowUpNotifications(user).catch((e) => console.error("follow-up alerts", e));
