@@ -181,7 +181,12 @@ export async function syncSheet(id: Types.ObjectId | string, opts: { force?: boo
 /** Syncs every active link-mode sheet whose interval has passed (or that was never synced). */
 export async function syncDueSheets(maxSheets = 3) {
   const sheets = await LeadSheet.find({ active: true, mode: "link" }).select("intervalMinutes lastSyncAt").lean();
-  const due = sheets.filter((s) => !s.lastSyncAt || Date.now() - new Date(s.lastSyncAt).getTime() >= (s.intervalMinutes ?? 15) * 60000).slice(0, maxSheets);
+  // the sheet that has waited longest goes first, so with many sheets every one gets its turn
+  const due = sheets
+    .filter((s) => !s.lastSyncAt || Date.now() - new Date(s.lastSyncAt).getTime() >= (s.intervalMinutes ?? 15) * 60000)
+    .sort((a, b) => (a.lastSyncAt ? +new Date(a.lastSyncAt) : 0) - (b.lastSyncAt ? +new Date(b.lastSyncAt) : 0))
+    .slice(0, maxSheets);
+  // one after another: two sheets with the same phone number must not be read at the same moment (no duplicate leads)
   const out = [];
   for (const s of due) out.push(await syncSheet(s._id));
   return { checked: sheets.length, synced: due.length, results: out };

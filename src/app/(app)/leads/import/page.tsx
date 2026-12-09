@@ -384,34 +384,36 @@ function ScriptModal({ sheet, onClose }: { sheet: SheetDoc | null; onClose: () =
   const { toast } = useUi();
   if (!sheet) return null;
   const hook = `${window.location.origin}/api/webhooks/sheets/${sheet.pushToken}`;
-  const code = `// Aalat CRM — sends this sheet's leads to the CRM. Paste in Extensions → Apps Script, then run "setup" once.
-const CRM_URL = "${hook}";
+  const fn = `sendToCRM_${sheet._id.slice(-6)}`; // unique per connected sheet, so several can live in one spreadsheet
+  const code = `// Aalat CRM — "${sheet.name.replace(/[`"\\]/g, "")}". Paste in Extensions → Apps Script (as a new file if one is already there), then run "setup_${sheet._id.slice(-6)}" once.
+const TAB_${sheet._id.slice(-6)} = ""; // name of the tab with the leads, e.g. "Facebook leads" — leave "" for the first tab
+const CRM_URL_${sheet._id.slice(-6)} = "${hook}";
 
-function sendToCRM() {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0]; // the tab with the leads
-  const values = sheet.getDataRange().getDisplayValues();
-  const res = UrlFetchApp.fetch(CRM_URL, { method: "post", contentType: "application/json", payload: JSON.stringify({ values }), muteHttpExceptions: true });
+function ${fn}() {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  const tab = TAB_${sheet._id.slice(-6)} ? book.getSheetByName(TAB_${sheet._id.slice(-6)}) : book.getSheets()[0];
+  if (!tab) throw new Error("Tab not found: " + TAB_${sheet._id.slice(-6)});
+  const values = tab.getDataRange().getDisplayValues();
+  const res = UrlFetchApp.fetch(CRM_URL_${sheet._id.slice(-6)}, { method: "post", contentType: "application/json", payload: JSON.stringify({ values }), muteHttpExceptions: true });
   Logger.log(res.getContentText());
 }
 
-function setup() {
-  ScriptApp.getProjectTriggers().forEach((t) => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger("sendToCRM").timeBased().everyMinutes(5).create();          // every 5 minutes
-  ScriptApp.newTrigger("sendToCRM").forSpreadsheet(SpreadsheetApp.getActive()).onFormSubmit().create(); // instantly for Google Form entries
-  sendToCRM();
-}
-
-function onOpen() {
-  SpreadsheetApp.getUi().createMenu("Aalat CRM").addItem("Send to CRM now", "sendToCRM").addToUi();
+function setup_${sheet._id.slice(-6)}() {
+  // replaces only this sheet's own timers — other CRM scripts in the same spreadsheet keep theirs
+  ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === "${fn}").forEach((t) => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger("${fn}").timeBased().everyMinutes(5).create();          // every 5 minutes
+  ScriptApp.newTrigger("${fn}").forSpreadsheet(SpreadsheetApp.getActive()).onFormSubmit().create(); // instantly for Google Form entries
+  ${fn}();
 }`;
   const copy = (t: string) => navigator.clipboard.writeText(t).then(() => toast("Copied"), () => toast("Copy failed — select the text and copy it", "error"));
   return (
     <Modal open onClose={onClose} size="xl" title={`Set up the private sheet · ${sheet.name}`} footer={<Button onClick={onClose}>Done</Button>}>
       <ol className="mb-3 list-decimal space-y-1 pl-5 text-sm">
         <li>Open the leads sheet → <b>Extensions → Apps Script</b>.</li>
-        <li>Delete what&apos;s there, paste the script below and click <b>Save</b>.</li>
-        <li>Choose <b>setup</b> in the function list and click <b>Run</b>. Allow the permissions Google asks for (it&apos;s your own script).</li>
-        <li>That&apos;s it — the sheet now sends new rows every 5 minutes (and instantly for Google Form entries). A menu <b>Aalat CRM → Send to CRM now</b> also appears in the sheet.</li>
+        <li>Paste the script below and click <b>Save</b>. If another Aalat CRM script is already there (for another tab), click <b>+ → Script</b> and paste it into the new file instead — don&apos;t delete the other one.</li>
+        <li>If the leads aren&apos;t on the first tab, type the tab&apos;s name between the quotes on the <b>TAB_</b> line (e.g. <code>&quot;Facebook leads&quot;</code>).</li>
+        <li>Choose <b>setup_{sheet._id.slice(-6)}</b> in the function list and click <b>Run</b>. Allow the permissions Google asks for (it&apos;s your own script).</li>
+        <li>That&apos;s it — this tab now sends new rows every 5 minutes, and instantly for Google Form entries.</li>
       </ol>
       <div className="relative">
         <pre className="max-h-72 overflow-auto rounded-xl bg-[#1d1d1f] p-3 text-[11.5px] leading-relaxed text-[#e8e6e3]">{code}</pre>

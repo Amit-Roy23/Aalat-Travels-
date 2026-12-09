@@ -119,6 +119,25 @@ check "bad UPI id rejected" $(code -X PATCH -d '{"invoice":{"upiId":"not a upi"}
 check "UPI id + QR saved" $(req -X PATCH -d '{"invoice":{"upiId":"aalattravels@sbi","paymentQr":"data:image/png;base64,iVBORw0KGgo=","showPaymentQr":true}}' $B/api/settings | jq_ "d['settings']['invoice']['upiId']+'/'+str(d['settings']['invoice']['paymentQr'][:10])") aalattravels@sbi/data:image
 check "QR reaches the public link" $(curl -s $B/api/public/invoices/$(req $B/api/invoices/$PID | jq_ "d['invoice']['shareToken']") | jq_ "d['invoiceSettings']['paymentQr'][:10]") data:image
 req -X PATCH -d '{"invoice":{"paymentQr":""}}' $B/api/settings >/dev/null
+echo "Invoice with advance already received"
+CNT0=$(req "$B/api/invoices?limit=1" | jq_ "d['total']")
+check "advance more than total refused" $(code -d "{\"customer\":\"$CID\",\"issueDate\":\"$TODAY\",\"dueDate\":\"$NEXT\",\"items\":[{\"description\":\"Pkg\",\"quantity\":1,\"rate\":10000}],\"taxRate\":0,\"advance\":{\"amount\":20000,\"date\":\"$TODAY\"}}" $B/api/invoices) 400
+check "draft with advance refused" $(code -d "{\"customer\":\"$CID\",\"state\":\"draft\",\"issueDate\":\"$TODAY\",\"dueDate\":\"$NEXT\",\"items\":[{\"description\":\"Pkg\",\"quantity\":1,\"rate\":10000}],\"advance\":{\"amount\":2000,\"date\":\"$TODAY\"}}" $B/api/invoices) 400
+check "advance dated in the future refused" $(code -d "{\"customer\":\"$CID\",\"issueDate\":\"$TODAY\",\"dueDate\":\"$NEXT\",\"items\":[{\"description\":\"Pkg\",\"quantity\":1,\"rate\":10000}],\"advance\":{\"amount\":2000,\"date\":\"$(date -d '+5 days' +%Y-%m-%d)\"}}" $B/api/invoices) 400
+check "refused invoices don't use up numbers" $(req "$B/api/invoices?limit=1" | jq_ "d['total']") $CNT0
+AV=$(req -d "{\"customer\":\"$CID\",\"issueDate\":\"$TODAY\",\"dueDate\":\"$NEXT\",\"items\":[{\"description\":\"Goa package\",\"quantity\":2,\"rate\":25000}],\"taxRate\":0,\"advance\":{\"amount\":15000,\"date\":\"$PAST\",\"method\":\"bank_transfer\",\"reference\":\"UTR123\"}}" $B/api/invoices)
+AVID=$(echo "$AV" | jq_ "d['invoice']['_id']")
+check "invoice created with the advance (paid before the invoice date)" $(echo "$AV" | jq_ "'%d/%d/%s' % (d['invoice']['amountPaid'], d['invoice']['balance'], d['invoice']['status'])") 15000/35000/partial
+check "advance saved as first payment" $(echo "$AV" | jq_ "d['invoice']['payments'][0]['note'].replace(' ','_')+'|'+d['invoice']['payments'][0]['reference']") "Advance_received|UTR123"
+check "balance paid later in parts (1)" $(req -d "{\"amount\":20000,\"date\":\"$TODAY\",\"method\":\"upi\"}" $B/api/invoices/$AVID/payments | jq_ "'%d/%s' % (d['invoice']['balance'], d['invoice']['status'])") 15000/partial
+check "balance paid later in parts (2) → paid" $(req -d "{\"amount\":15000,\"date\":\"$TODAY\",\"method\":\"cash\"}" $B/api/invoices/$AVID/payments | jq_ "'%d/%s' % (d['invoice']['balance'], d['invoice']['status'])") 0/paid
+check "advance = full amount → paid at once" $(req -d "{\"customer\":\"$CID\",\"issueDate\":\"$TODAY\",\"dueDate\":\"$NEXT\",\"items\":[{\"description\":\"Pkg\",\"quantity\":1,\"rate\":9000}],\"taxRate\":0,\"advance\":{\"amount\":9000,\"date\":\"$TODAY\"}}" $B/api/invoices | jq_ "d['invoice']['status']") paid
+AS=$(req -d "{\"customer\":\"$CID\",\"issueDate\":\"$TODAY\",\"dueDate\":\"$NEXT\",\"items\":[{\"description\":\"Pkg\",\"quantity\":1,\"rate\":40000}],\"taxRate\":0,\"advance\":{\"amount\":10000,\"date\":\"$TODAY\"},\"installments\":[{\"label\":\"Advance (received)\",\"percent\":25,\"dueDate\":\"$TODAY\"},{\"label\":\"Balance\",\"percent\":75,\"dueDate\":\"$NEXT\"}]}" $B/api/invoices)
+check "advance + balance schedule: advance part shows paid" $(req $B/api/invoices/$(echo "$AS" | jq_ "d['invoice']['_id']") | python3 -c "
+import json,sys;d=json.load(sys.stdin);i=d['invoice'];print('%d/%d' % (i['amountPaid'], i['balance']))") 10000/30000
+LV=$(req -d "{\"name\":\"Advance Lead\",\"phone\":\"9$(shuf -i 100000000-999999999 -n1)\"}" $B/api/leads | jq_ "d['lead']['_id']")
+req -d "{\"lead\":\"$LV\",\"issueDate\":\"$TODAY\",\"dueDate\":\"$NEXT\",\"items\":[{\"description\":\"Pkg\",\"quantity\":1,\"rate\":1000}],\"advance\":{\"amount\":5000,\"date\":\"$TODAY\"}}" $B/api/invoices >/dev/null
+check "invalid advance doesn't convert the lead" $(req $B/api/leads/$LV | jq_ "d['lead']['status']") new
 echo "Itineraries"
 check "itinerary needs a title" $(code -d '{"title":"x"}' $B/api/itineraries) 400
 IT=$(req -d "{\"title\":\"Sikkim Family Tour\",\"customer\":\"$CID\",\"destination\":\"Sikkim\",\"startDate\":\"$NEXT\",\"adults\":2,\"children\":1,\"pricePerAdult\":20000,\"pricePerChild\":14000,\"days\":[{\"title\":\"Arrival\",\"meals\":{\"breakfast\":false,\"lunch\":false,\"dinner\":true}},{\"title\":\"Tsomgo Lake\",\"stay\":\"Gangtok\",\"meals\":{\"breakfast\":true,\"lunch\":false,\"dinner\":true}},{\"title\":\"Departure\"}]}" $B/api/itineraries)

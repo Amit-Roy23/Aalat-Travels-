@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, Plus, Trash2, Save, Send, UserPlus } from "lucide-react";
 import { api, useApi } from "@/lib/client";
 import { cn, money, round2, toDateInput } from "@/lib/format";
+import { PAYMENT_METHODS } from "@/lib/constants";
 import { Button, Card, Field, useUi } from "./ui";
 import { CustomerFormModal, EntityPicker } from "./forms";
 import { FOOD_PLANS, PROPERTY_TYPES, VEHICLE_TYPES } from "@/lib/invoice-defaults";
@@ -156,6 +157,8 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
   const setT = (k: keyof Tour) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setTour((p) => ({ ...p, [k]: e.target.value }));
   const [err, setErr] = useState("");
   const [errField, setErrField] = useState<"" | "customer" | "items" | "dates" | "tour" | "schedule">("");
+  // money the guest already paid before the bill is made (only when creating an invoice)
+  const [adv, setAdv] = useState({ on: false, amount: "", date: toDateInput(new Date()), method: "upi", reference: "" });
   const [busy, setBusy] = useState<"" | "draft" | "issued">("");
 
   /** Shows a validation/server error where the user can see it: next to the button, as a toast, and scrolls to the field. */
@@ -250,6 +253,13 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
     if (!f.issueDate || !f.dueDate) return fail("Choose the issue date and due date.", "dates");
     if (f.dueDate < f.issueDate) return fail("Due date cannot be before the issue date.", "dates");
     if (tour.startDate && tour.endDate && tour.endDate < tour.startDate) return fail("Tour ending date cannot be before the starting date.", "tour");
+    if (adv.on && !editing) {
+      const a = Number(adv.amount);
+      if (!(a > 0)) return fail("Enter the advance amount, or switch off “Advance already received”.", "schedule");
+      if (a > totals.total + 0.005) return fail(`The advance (${money(a)}) is more than the invoice total (${money(totals.total)}).`, "schedule");
+      if (!adv.date || adv.date > toDateInput(new Date())) return fail("The advance date can't be in the future.", "schedule");
+      if (state === "draft") return fail("A draft can't hold a payment. Click “Create invoice” to save it with the advance.", "schedule");
+    }
     if (schedule.length) {
       if (schedule.some((r) => !r.label.trim())) return fail("Give every part payment a name (e.g. Advance).", "schedule");
       const fig = scheduleFigures(schedule, totals.total);
@@ -293,11 +303,18 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
         await api(`/api/invoices/${id}`, { method: "PATCH", body: { ...body, ...(init?.state === "draft" && state === "issued" ? { state: "issued" } : {}) } });
       } else {
         const r = await api<{ invoice: { _id: string } }>("/api/invoices", {
-          body: { ...body, customer: customer.kind === "customer" ? customer.id : undefined, lead: customer.kind === "lead" ? customer.id : leadId || undefined, itinerary: fromItinerary?._id, state },
+          body: {
+            ...body,
+            customer: customer.kind === "customer" ? customer.id : undefined,
+            lead: customer.kind === "lead" ? customer.id : leadId || undefined,
+            itinerary: fromItinerary?._id,
+            state,
+            advance: adv.on ? { amount: Number(adv.amount), date: adv.date, method: adv.method, reference: adv.reference.trim() } : undefined,
+          },
         });
         id = r.invoice._id;
       }
-      toast(editing ? "Invoice updated" : state === "draft" ? "Draft saved" : "Invoice created");
+      toast(editing ? "Invoice updated" : state === "draft" ? "Draft saved" : adv.on ? `Invoice created with ${money(Number(adv.amount))} advance received` : "Invoice created");
       router.push(`/invoices/${id}`);
     } catch (e) {
       const msg = (e as Error).message;
@@ -483,7 +500,7 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
         </Card>
         <span id="inv-schedule" className="block scroll-mt-24" />
         <Card
-          title="Part payments"
+          title="Payment"
           className={errField === "schedule" ? "ring-2 ring-coral/40" : ""}
           action={
             schedule.length ? (
@@ -493,14 +510,71 @@ export function InvoiceForm({ init: initProp, presetCustomer, fromItinerary }: {
             ) : null
           }
         >
+          {!editing && (
+            <div className={cn("mb-4 rounded-2xl border p-3.5", adv.on ? "border-leaf/40 bg-leaf-soft/40" : "border-line")}>
+              <label className="flex cursor-pointer items-start gap-3">
+                <input type="checkbox" className="mt-1 h-4 w-4 accent-[rgb(var(--brand))]" checked={adv.on} onChange={(e) => setAdv({ ...adv, on: e.target.checked })} />
+                <span>
+                  <span className="font-semibold">Advance already received</span>
+                  <span className="block text-sm text-muted">The guest has paid something before this bill — it's saved on the invoice as the first payment.</span>
+                </span>
+              </label>
+              {adv.on && (
+                <div className="mt-3 grid gap-3 sm:grid-cols-[1.2fr_1fr_1fr_1.2fr]">
+                  <Field label="Amount received (₹)">
+                    <input className="input font-semibold" type="number" min={0} step="any" value={adv.amount} onChange={(e) => setAdv({ ...adv, amount: e.target.value })} autoFocus />
+                  </Field>
+                  <Field label="Received on">
+                    <input className="input" type="date" max={toDateInput(new Date())} value={adv.date} onChange={(e) => setAdv({ ...adv, date: e.target.value })} />
+                  </Field>
+                  <Field label="Mode">
+                    <select className="input" value={adv.method} onChange={(e) => setAdv({ ...adv, method: e.target.value })}>
+                      {PAYMENT_METHODS.map((m) => (
+                        <option key={m.value} value={m.value}>{m.label}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Reference (optional)">
+                    <input className="input" value={adv.reference} onChange={(e) => setAdv({ ...adv, reference: e.target.value })} placeholder="UTR / cheque no." />
+                  </Field>
+                  <div className="flex flex-wrap items-center gap-1.5 sm:col-span-4">
+                    {totals.total > 0 &&
+                      [25, 50].map((p) => (
+                        <button key={p} type="button" onClick={() => setAdv({ ...adv, amount: String(round2((totals.total * p) / 100)) })} className="chip bg-surface-2 text-muted hover:text-ink">
+                          {p}% · {money(round2((totals.total * p) / 100))}
+                        </button>
+                      ))}
+                    {totals.total > 0 && (
+                      <button type="button" onClick={() => setAdv({ ...adv, amount: String(totals.total) })} className="chip bg-surface-2 text-muted hover:text-ink">
+                        Full · {money(totals.total)}
+                      </button>
+                    )}
+                    {Number(adv.amount) > 0 && (
+                      <span className={cn("ml-auto text-sm font-semibold", Number(adv.amount) > totals.total + 0.005 ? "text-coral" : "text-ink")}>
+                        {Number(adv.amount) > totals.total + 0.005 ? "More than the total" : `Balance after advance: ${money(Math.max(0, round2(totals.total - Number(adv.amount))))}`}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {schedule.length === 0 ? (
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-muted">Split the bill into part payments with due dates — each one is tracked as paid, partly paid or overdue.</p>
-              <div className="flex shrink-0 gap-2">
+            <div className="space-y-3">
+              <p className="text-sm text-muted">
+                <b className="text-ink">{adv.on && Number(adv.amount) > 0 ? "Balance" : "Full amount"}: due by the due date.</b> You don&apos;t need to plan anything here — record each payment from the invoice whenever the guest pays, in as many parts as needed.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-muted">Want fixed dates? Add a schedule (optional):</span>
+                {adv.on && Number(adv.amount) > 0 && Number(adv.amount) < totals.total && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setSchedule([{ label: "Advance (received)", percent: "", amount: String(round2(Number(adv.amount))), by: "amount", dueDate: f.issueDate }, { label: "Balance", percent: "", amount: String(round2(totals.total - Number(adv.amount))), by: "amount", dueDate: f.dueDate || f.issueDate }])}>
+                    Advance + balance
+                  </Button>
+                )}
                 <Button type="button" variant="outline" size="sm" onClick={() => setSchedule(defaultSchedule(f.issueDate, tour.startDate).map((r) => ({ ...r, percent: String(r.percent), amount: "", by: "percent" as const })))}>
                   30% / 50% / 20%
                 </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => setSchedule([{ label: "Advance", percent: "", amount: "", by: "amount", dueDate: f.issueDate }, { label: "Balance", percent: "", amount: "", by: "amount", dueDate: f.dueDate || f.issueDate }])}>
+                <Button type="button" variant="outline" size="sm" onClick={() => setSchedule([{ label: "Advance", percent: "", amount: adv.on && Number(adv.amount) > 0 ? String(round2(Number(adv.amount))) : "", by: "amount", dueDate: f.issueDate }, { label: "Balance", percent: "", amount: "", by: "amount", dueDate: f.dueDate || f.issueDate }])}>
                   Custom split
                 </Button>
               </div>

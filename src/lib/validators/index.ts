@@ -159,6 +159,11 @@ export const InvoiceInput = z
     notes: optStr(2000),
     terms: optStr(4000),
     state: z.enum(["draft", "issued"]).default("issued"),
+    // money the guest already paid before the bill was made (saved as the first payment)
+    advance: z
+      .object({ amount: z.coerce.number().positive("Advance amount must be greater than 0"), date: z.coerce.date(), method: z.enum(PAYMENT_METHOD_VALUES).default("upi"), reference: optStr(120) })
+      .optional()
+      .nullable(),
   })
   .refine((v) => v.customer || v.lead, { message: "Choose the customer (or lead) to bill", path: ["customer"] })
   .refine((v) => (v.installments ?? []).every((i) => i.dueDate.getTime() >= new Date(v.issueDate).setHours(0, 0, 0, 0)), { message: "Instalment due dates cannot be before the issue date", path: ["installments"] })

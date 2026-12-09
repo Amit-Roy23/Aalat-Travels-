@@ -7,7 +7,8 @@ import { InvoiceInput } from "@/lib/validators";
 import { cleanTour, computeTotals, nextInvoiceNumber, recalc, refreshOverdue, shareToken } from "@/lib/services/invoices";
 import { getSettings } from "@/lib/services/settings";
 import { logActivity } from "@/lib/services/activity";
-import { money } from "@/lib/format";
+import { addDays, money, round2, startOfTodayTZ } from "@/lib/format";
+import { paymentMethodLabel } from "@/lib/constants";
 
 export const GET = route(async (req) => {
   await requireUser();
@@ -44,6 +45,12 @@ export const POST = route(async (req) => {
   // Validate amounts first, so nothing is changed if the invoice itself is invalid.
   const totals = computeTotals(data.items, data.discount, data.taxRate);
   if (totals.total <= 0) throw new HttpError(400, "Invoice total must be greater than zero.");
+  const adv = data.advance ? { ...data.advance, amount: round2(data.advance.amount) } : null;
+  if (adv) {
+    if (data.state === "draft") throw new HttpError(400, "A draft can't hold a payment. Issue the invoice to record the advance.");
+    if (adv.amount > totals.total + 0.005) throw new HttpError(400, `Advance (${money(adv.amount)}) is more than the invoice total (${money(totals.total)}).`);
+    if (adv.date.getTime() > addDays(startOfTodayTZ(), 1).getTime()) throw new HttpError(400, "The advance date can't be in the future.");
+  }
 
   const lead = data.lead ? await Lead.findById(oid(data.lead)) : null;
   if (data.lead && !lead) throw new HttpError(400, "Linked lead not found.");
@@ -77,10 +84,13 @@ export const POST = route(async (req) => {
     state: data.state,
     shareToken: shareToken(),
     createdBy: user._id,
+    // the advance may have been paid before the invoice date — that's normal
+    payments: adv ? [{ amount: adv.amount, date: adv.date, method: adv.method, reference: adv.reference, note: "Advance received", recordedBy: user._id }] : [],
   });
   recalc(inv);
   await inv.save();
   if (data.itinerary) await Itinerary.updateOne({ _id: oid(data.itinerary) }, { $set: { invoice: inv._id, status: "confirmed", customer: customer._id } });
   await logActivity({ customer: customer._id, lead: inv.lead, type: "invoice", message: `${data.state === "draft" ? "Draft invoice" : "Invoice"} ${inv.number} created · ${money(inv.total)}`, user: user._id });
+  if (adv) await logActivity({ customer: customer._id, lead: inv.lead, type: "payment", message: `Advance of ${money(adv.amount)} received via ${paymentMethodLabel(adv.method)} for ${inv.number}${inv.balance <= 0 ? " — fully paid ✅" : ` · balance ${money(inv.balance)}`}`, user: user._id });
   return { invoice: inv };
 });
