@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { FollowUp, Notification } from "@/lib/models";
 import { syncDueSheets } from "@/lib/services/sheet-sync";
 import { ensureFollowUpNotifications } from "@/lib/services/followup-alerts";
+import { touchPresence } from "@/lib/services/presence";
 
 // background sheet checks run after the response; give them time to finish
 export const maxDuration = 60;
@@ -23,6 +24,8 @@ export const GET = route(async () => {
       .lean(),
   ]);
   // While anyone has the CRM open, connected Google Sheets are checked for new leads in the background.
+  // The open CRM checks in here every ~45 s: that is how online time is measured for the performance report.
+  after(() => touchPresence(user._id).catch((e) => console.error("presence", e)));
   after(() => syncDueSheets().catch((e) => console.error("sheet auto-sync", e)));
   return { items, unread, reminders };
 });

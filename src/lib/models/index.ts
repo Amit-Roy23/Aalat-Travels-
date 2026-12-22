@@ -43,6 +43,24 @@ UserSchema.index({ email: 1 }, { unique: true, name: "email_unique_when_set", pa
 export type UserDoc = InferSchemaType<typeof UserSchema> & { _id: Types.ObjectId };
 export const User = getModel("User", UserSchema);
 
+/* ───────────────────────── Presence (who was signed in and active, per day) ───────────────────────── */
+// One row per person per India-time day: sign-ins, first / last time the CRM was open, and active time
+// (the open CRM checks in every ~45 s; gaps under 3 minutes count as active).
+const PresenceSchema = new Schema(
+  {
+    user: { type: ObjectId, ref: "User", required: true },
+    date: { type: String, required: true }, // YYYY-MM-DD (IST)
+    logins: { type: Number, default: 0 },
+    firstSeenAt: Date,
+    lastSeenAt: Date,
+    activeMs: { type: Number, default: 0 },
+  },
+  { timestamps: false },
+);
+PresenceSchema.index({ user: 1, date: 1 }, { unique: true });
+PresenceSchema.index({ date: 1 });
+export const Presence = getModel("Presence", PresenceSchema);
+
 /* ───────────────────────── Customer ───────────────────────── */
 const CustomerSchema = new Schema(
   {
@@ -138,6 +156,7 @@ const FollowUpSchema = new Schema(
     createdBy: { type: ObjectId, ref: "User" },
     autoCreated: { type: Boolean, default: false },
     completedAt: Date,
+    completedBy: { type: ObjectId, ref: "User" }, // who marked it done (the assignee or an admin)
     isDemo: { type: Boolean, default: false },
   },
   { timestamps: true },
@@ -323,6 +342,10 @@ const SettingsSchema = new Schema(
       paymentQr: { type: String, default: "" }, // uploaded UPI / bank QR (data URL)
       showPaymentQr: { type: Boolean, default: true },
       autoUpiQr: { type: Boolean, default: true }, // generate a UPI QR for the amount due when no image is uploaded
+      showStamp: { type: Boolean, default: true }, // company stamp on issued bills
+      showSignature: { type: Boolean, default: true }, // authorised signature on issued bills
+      stampImage: { type: String, default: "" }, // uploaded replacement stamp (data URL); empty = House of Aalat stamp
+      signatureImage: { type: String, default: "" }, // uploaded replacement signature (data URL); empty = default signature
       partnerDefaultsVersion: { type: Number, default: 0 },
       partnerTitle: { type: String, default: "" },
       partnerLogos: {

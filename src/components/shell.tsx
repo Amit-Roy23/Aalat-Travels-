@@ -25,6 +25,7 @@ import {
   Route,
   Briefcase,
   Clock3,
+  Gauge,
 } from "lucide-react";
 import { api, useApi } from "@/lib/client";
 import { cn, displayPhone, money, timeAgo } from "@/lib/format";
@@ -46,6 +47,7 @@ const NAV = [
   { href: "/itineraries", label: "Itineraries", icon: Route, group: "Tours" },
   { href: "/operations", label: "Operations", icon: Briefcase, admin: true, group: "Tours" },
   { href: "/staff", label: "Staff & Payroll", agentLabel: "My Attendance", icon: Clock3, group: "Office" },
+  { href: "/performance", label: "Team Performance", agentLabel: "My Performance", icon: Gauge, group: "Office" },
   { href: "/reports", label: "Reports", icon: BarChart3, admin: true, group: "Office" },
   { href: "/team", label: "Team", icon: UsersRound, admin: true, group: "Office" },
   { href: "/settings", label: "Settings", icon: Settings, group: "Office" },

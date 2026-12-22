@@ -8,8 +8,9 @@ import { invoiceStatusMeta } from "@/lib/constants";
 import type { CompanyData, InvoiceDocData } from "./invoice-doc";
 import { PayQr } from "./pay-qr";
 import { allocateInstallments } from "@/lib/installments";
+import { StampSignature, signParts, type SignSettings } from "./invoice-sign";
 
-export type ClassicSettings = {
+export type ClassicSettings = SignSettings & {
   cancellationPolicy?: string;
   childPolicy?: string;
   paymentTerms?: string;
@@ -102,6 +103,8 @@ export function ClassicInvoice({ inv, company, settings, className = "" }: { inv
   const cancel = lines(settings.cancellationPolicy ?? INVOICE_DEFAULTS.cancellationPolicy);
   const child = lines(settings.childPolicy ?? INVOICE_DEFAULTS.childPolicy);
   const terms = lines(settings.paymentTerms ?? INVOICE_DEFAULTS.paymentTerms);
+  const sign = signParts(settings, inv.status);
+  const signed = !!(sign.stamp || sign.signature);
   const showItems = inv.items.length > 1;
   const status = invoiceStatusMeta(inv.status);
 
@@ -335,7 +338,7 @@ export function ClassicInvoice({ inv, company, settings, className = "" }: { inv
       </div>
 
       {/* Signatures */}
-      <div className="grid grid-cols-3 items-end gap-3 border-t-[1.5px] px-3 pb-2 pt-9 text-[10px] sm:px-5 sm:pt-12 sm:text-[12px]" style={{ borderColor: RED }}>
+      <div className={`grid grid-cols-3 items-end gap-3 border-t-[1.5px] px-3 pb-2 text-[10px] sm:px-5 sm:text-[12px] ${signed ? "pt-3" : "pt-9 sm:pt-12"}`} style={{ borderColor: RED }}>
         <p className="border-t border-[#1d1d1f] pt-0.5 font-bold" style={{ color: RED }}>
           Signature of Customer
         </p>
@@ -343,9 +346,11 @@ export function ClassicInvoice({ inv, company, settings, className = "" }: { inv
           Date: <span className="font-semibold text-[#1d1d1f]">{fmtDate(inv.issueDate)}</span>
         </p>
         <div className="text-right">
-          <p className="mb-6 font-extrabold sm:mb-8" style={{ color: RED }}>
+          <p className="font-extrabold" style={{ color: RED }}>
             {name}
           </p>
+          <StampSignature settings={settings} status={inv.status} className="-mt-1" />
+          {!signed && <div className="h-6 sm:h-8" />}
           <p className="border-t border-[#1d1d1f] pt-0.5 font-bold" style={{ color: RED }}>
             Authorised Signature
           </p>
