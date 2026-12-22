@@ -3,6 +3,7 @@ import { invoiceStatusMeta, paymentMethodLabel } from "@/lib/constants";
 import { PartnerLogos, type ClassicSettings } from "./invoice-classic";
 import { PayQr } from "./pay-qr";
 import { allocateInstallments } from "@/lib/installments";
+import { StampSignature, signParts } from "./invoice-sign";
 
 export type InvoiceDocData = {
   number: string;
@@ -259,6 +260,19 @@ export function InvoiceDocument({ inv, company, bank, className }: { inv: Invoic
           </div>
         )}
         {inv.notes && <p className="mt-6 whitespace-pre-line text-center text-[15px] font-medium italic text-[#52575f]">{inv.notes}</p>}
+        {(() => {
+          const sign = signParts(bank, inv.status);
+          if (!sign.stamp && !sign.signature) return null;
+          return (
+            <div className="mt-8 flex justify-end">
+              <div className="w-64 text-center text-xs">
+                <p className="font-semibold text-[#52575f]">For {company.name || "Aalat Travels"}</p>
+                <StampSignature settings={bank} status={inv.status} align="center" />
+                <p className="border-t border-[#1d1d1f] pt-1 font-bold uppercase tracking-wider text-[#1d1d1f]">Authorised Signatory</p>
+              </div>
+            </div>
+          );
+        })()}
       </div>
       {bank && <PartnerLogos settings={bank} className="border-t border-[#e6e1d7] py-4 sm:px-10" />}
     </article>

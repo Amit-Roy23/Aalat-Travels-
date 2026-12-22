@@ -37,6 +37,7 @@ export const PATCH = route<P>(async (req, { params }) => {
   if (data.status && data.status !== fu.status) {
     fu.status = data.status;
     fu.completedAt = data.status === "completed" ? new Date() : undefined;
+    fu.set("completedBy", data.status === "completed" ? user._id : undefined);
     const verb = data.status === "completed" ? "Completed" : data.status === "cancelled" ? "Cancelled" : "Re-opened";
     await logActivity({ ...target, type: "followup", message: `${verb} follow-up: ${fu.title}${data.outcome ? ` — ${data.outcome}` : ""}`, user: user._id });
     if (data.status === "completed" && fu.lead) await Lead.updateOne({ _id: fu.lead }, { $set: { lastContactAt: new Date() } });

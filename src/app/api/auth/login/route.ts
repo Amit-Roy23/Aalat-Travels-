@@ -5,6 +5,7 @@ import { body, HttpError, route } from "@/lib/api";
 import { LoginThrottle, User } from "@/lib/models";
 import { SESSION_COOKIE, SESSION_TTL_SECONDS, signSession } from "@/lib/session";
 import { DEMO_EMAIL_DOMAIN } from "@/lib/seed";
+import { touchPresence } from "@/lib/services/presence";
 import { clientIp, lockedFor, recordFailure } from "@/lib/services/throttle";
 
 // "login" is a User ID or an email; "password" is a password or a 6-digit PIN. ("email" is still accepted for older clients.)
@@ -30,6 +31,7 @@ export const POST = route(async (req) => {
   await LoginThrottle.deleteMany({ key: keys[0] });
   user.lastLoginAt = new Date();
   await user.save();
+  await touchPresence(user._id, { login: true }).catch((e) => console.error("presence", e));
   const token = await signSession({ sub: String(user._id), role: user.role as "admin" | "agent", name: user.name, email: user.email ?? "" });
   const res = NextResponse.json({ ok: true, user: { id: String(user._id), name: user.name, role: user.role } });
   res.cookies.set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: SESSION_TTL_SECONDS });

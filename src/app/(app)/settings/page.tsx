@@ -7,12 +7,13 @@ import { Badge, Button, Card, ErrorState, Field, PageHeader, PageLoader, Tabs, u
 import { useMe } from "@/components/session";
 import { TeamManager } from "@/components/team-manager";
 import { usePayQr, type QrSettings } from "@/components/pay-qr";
+import { DEFAULT_SIGNATURE, DEFAULT_STAMP } from "@/components/invoice-sign";
 import { DEFAULT_CHILD_RULES, describeChildRules, type ChildRule } from "@/lib/pricing";
 
 type Pkg = { name: string; destination: string; keywords: string[]; duration: string; pricePerPerson: number; priceDouble: number; priceTriple: number; inclusions: string; exclusions: string; highlights: string; bestTime: string; showBestTime: boolean };
 type S = {
   company: Record<string, string>;
-  invoice: { paymentQr: string; showPaymentQr: boolean; autoUpiQr: boolean; showPartnerLogos: boolean; partnerTitle: string; partnerLogos: { name: string; src: string }[]; template: "classic" | "modern"; numberStyle: "plain" | "prefixed"; startNumber: number; taxType: "cgst_sgst" | "igst"; cancellationPolicy: string; childPolicy: string; paymentTerms: string; refundNote: string; footerNote: string; prefix: string; defaultTaxRate: number; dueDays: number; terms: string; bankDetails: string; upiId: string };
+  invoice: { paymentQr: string; showPaymentQr: boolean; showStamp: boolean; showSignature: boolean; stampImage: string; signatureImage: string; autoUpiQr: boolean; showPartnerLogos: boolean; partnerTitle: string; partnerLogos: { name: string; src: string }[]; template: "classic" | "modern"; numberStyle: "plain" | "prefixed"; startNumber: number; taxType: "cgst_sgst" | "igst"; cancellationPolicy: string; childPolicy: string; paymentTerms: string; refundNote: string; footerNote: string; prefix: string; defaultTaxRate: number; dueDays: number; terms: string; bankDetails: string; upiId: string };
   ai: { enabled: boolean; model: string; assistantName: string; tone: string; about: string; services: string; policies: string; officeHours: string; autoCreateLead: boolean; autoFollowUp: boolean; autoStatus: boolean; packages: Pkg[]; faqs: { question: string; answer: string }[] };
   leads: { autoAssign: "none" | "round_robin"; captureApiKey?: string };
   pricing: { childRules: ChildRule[] };
@@ -246,6 +247,53 @@ export default function SettingsPage() {
                 />
               </div>
             </div>
+          </Card>
+          <Card title="Stamp & authorised signature">
+            <p className="mb-3 text-sm text-muted">Printed above &ldquo;Authorised Signature&rdquo; on every issued bill — both formats, the PDF and the customer&apos;s invoice link. Drafts and cancelled bills never show them.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {(
+                [
+                  { key: "stampImage", show: "showStamp", label: "Company stamp", def: DEFAULT_STAMP, toggle: "Print the stamp" },
+                  { key: "signatureImage", show: "showSignature", label: "Signature", def: DEFAULT_SIGNATURE, toggle: "Print the signature" },
+                ] as const
+              ).map((it) => (
+                <div key={it.key} className="space-y-2 rounded-xl border border-line p-3">
+                  <p className="text-sm font-semibold">{it.label}</p>
+                  <span className="flex h-24 items-center justify-center rounded-lg bg-white p-2 ring-1 ring-line">
+                    <img src={s.invoice[it.key] || it.def} alt={it.label} className={cn("max-h-full max-w-full object-contain", s.invoice[it.show] === false && "opacity-30")} />
+                  </span>
+                  <Toggle label={it.toggle} checked={s.invoice[it.show] !== false} onChange={(v) => set("invoice", { [it.show]: v })} />
+                  {!ro && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="cursor-pointer rounded-xl border border-line px-3 py-1.5 text-xs font-semibold hover:bg-surface-2">
+                        Upload new
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="sr-only"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!file) return;
+                            try {
+                              set("invoice", { [it.key]: await resizeImage(file, 900, true) });
+                            } catch {
+                              toast("Could not read that image", "error");
+                            }
+                          }}
+                        />
+                      </label>
+                      {s.invoice[it.key] && (
+                        <Button type="button" variant="ghost" size="sm" onClick={() => set("invoice", { [it.key]: "" })}>
+                          Use the original
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-xs text-muted">Tip: photograph the signature or stamp on plain white paper. The white background is removed automatically. Remember to click Save.</p>
           </Card>
           <Card
             title="Logos at the bottom of the bill"
@@ -568,7 +616,7 @@ function Status({ ok, label, off }: { ok: boolean; label: string; off: string })
 }
 
 /** Downscales an uploaded logo to a small PNG data URL so it can be stored in settings. */
-function resizeImage(file: File, max: number): Promise<string> {
+function resizeImage(file: File, max: number, inkOnly = false): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -577,7 +625,20 @@ function resizeImage(file: File, max: number): Promise<string> {
       const c = document.createElement("canvas");
       c.width = Math.round(img.width * scale);
       c.height = Math.round(img.height * scale);
-      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      if (inkOnly) {
+        // stamp / signature photo: paper becomes transparent, ink keeps its colour
+        const d = ctx.getImageData(0, 0, c.width, c.height);
+        const px = d.data;
+        for (let i = 0; i < px.length; i += 4) {
+          const light = Math.max(px[i], px[i + 1], px[i + 2]);
+          const dark = Math.min(px[i], px[i + 1], px[i + 2]);
+          const ink = Math.max(0, Math.min(1, (215 - (light + dark) / 2) / 80 + (light - dark) / 120));
+          px[i + 3] = Math.round(px[i + 3] * ink);
+        }
+        ctx.putImageData(d, 0, 0);
+      }
       URL.revokeObjectURL(url);
       resolve(c.toDataURL("image/png"));
     };
